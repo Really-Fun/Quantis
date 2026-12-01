@@ -65,11 +65,17 @@ def _ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile or None)
 
 
-def _parse_range(header: str | None) -> tuple[int, int | None]:
-    match = re.match(r"bytes=(\d+)-(\d+)?", (header or "").strip(), re.I)
+def _parse_range(header: str | None, total: int) -> tuple[int, int]:
+    """(первый, последний) байт запроса, включительно; «bytes=-N» — хвост."""
+    text = (header or "").strip()
+    suffix = re.fullmatch(r"bytes=-(\d+)", text, re.I)
+    if suffix:
+        return max(0, total - int(suffix.group(1))), total - 1
+    match = re.match(r"bytes=(\d+)-(\d+)?", text, re.I)
     if not match:
-        return 0, None
-    return int(match.group(1)), int(match.group(2)) if match.group(2) else None
+        return 0, total - 1
+    last = int(match.group(2)) if match.group(2) else total - 1
+    return int(match.group(1)), min(last, total - 1)
 
 
 class _Buffer:
@@ -88,6 +94,7 @@ class _Buffer:
         self.key = key
         self.total = total
         self._opener = opener
+        self.opener = opener
         self._path = path
         self._ahead = ahead
         self._stall_limit = stall_limit
@@ -96,6 +103,9 @@ class _Buffer:
         self._progress_at = time.monotonic()
         self._cond = threading.Condition()
         self._closed = threading.Event()
+        # Чтение, запись и закрытие файла — под одним замком: иначе закрытый
+        # дескриптор мог успеть достаться новому файлу, и чужие байты.
+        self._io = threading.Lock()
         self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
         self._thread = threading.Thread(target=self._download, name=f"buffer-{key}", daemon=True)
 
@@ -125,7 +135,7 @@ class _Buffer:
                         data = response.read(min(_CHUNK_READ, end - self.have + 1))
                         if not data:
                             break
-                        os.pwrite(self._fd, data, self.have)
+                        self._write(data, self.have)
                         got += len(data)
                         with self._cond:
                             self.have += len(data)
@@ -143,6 +153,16 @@ class _Buffer:
                 failures += 1
                 log.info("proxy: %s оборван на %d (%s), повтор через %.0f с", self.key, self.have, exc, pause)
                 self._closed.wait(pause)
+
+    def _write(self, data: bytes, offset: int) -> None:
+        """Весь кусок в файл (pwrite может записать часть — например, мало места)."""
+        view = memoryview(data)
+        with self._io:
+            while view:
+                if self._closed.is_set():
+                    raise StreamClosedError(self.key)
+                written = os.pwrite(self._fd, view, offset)
+                view, offset = view[written:], offset + written
 
     def read(self, offset: int, size: int) -> bytes:
         """Байты с offset (не больше size); ждёт, пока докачаются."""
@@ -162,20 +182,25 @@ class _Buffer:
             size = min(size, self.have - offset)
             self._served = max(self._served, offset + size)
             self._cond.notify_all()
-        return os.pread(self._fd, size, offset)
+        with self._io:
+            if self._closed.is_set():
+                raise StreamClosedError(self.key)
+            return os.pread(self._fd, size, offset)
 
     @property
     def closed(self) -> bool:
         return self._closed.is_set()
 
     def close(self) -> None:
+        """Без ожидания загрузчика: его запрос к CDN может висеть до _TIMEOUT,
+        а закрывают и из потока интерфейса. Он увидит _closed и выйдет сам;
+        писать в закрытый файл ему не даст замок _io."""
         self._closed.set()
         with self._cond:
             self._cond.notify_all()
-        if self._thread.is_alive() and self._thread is not threading.current_thread():
-            self._thread.join(timeout=_TIMEOUT + 1)
-        with contextlib.suppress(OSError):
-            os.close(self._fd)
+        with self._io:
+            with contextlib.suppress(OSError):
+                os.close(self._fd)
         with contextlib.suppress(OSError):
             self._path.unlink()
 
@@ -206,8 +231,7 @@ class _Handler(BaseHTTPRequestHandler):
             log.warning("proxy: нет ссылки на %s: %s", key, exc)
             self.send_error(502)
             return
-        start, end = _parse_range(self.headers.get("Range"))
-        last = total - 1 if end is None else min(end, total - 1)
+        start, last = _parse_range(self.headers.get("Range"), total)
         if start > last:
             self.send_response(416)
             self.send_header("Content-Range", f"bytes */{total}")
@@ -225,27 +249,34 @@ class _Handler(BaseHTTPRequestHandler):
         if not body:
             return
         try:
-            buffer = self.server.buffer_for(key, total, opener)
-            if start <= buffer.have + _JUMP:
+            buffer = self.server.buffer_for(key, total, opener, start=start)
+            if buffer is not None and start <= buffer.have + _JUMP:
                 offset = start
                 while offset <= last:
                     data = buffer.read(offset, min(_CHUNK_READ, last - offset + 1))
                     self.wfile.write(data)
                     offset += len(data)
-            else:  # перемотка далеко вперёд: напрямую, буфер качает своё
-                _pump(opener, start, last, self.wfile)
-        except (BrokenPipeError, ConnectionResetError, StreamClosedError):
+            else:  # хвост для метаданных или перемотка далеко: напрямую
+                if not _pump(opener, start, last, self.wfile):
+                    self.close_connection = True
+        except (BrokenPipeError, ConnectionResetError):
             pass  # плеер закрыл соединение: перемотка или другой трек
-        except StreamStalledError as exc:
-            log.warning("proxy: %s", exc)  # плеер получит обрыв, backend повторит
+        except (StreamClosedError, StreamStalledError) as exc:
+            # Тело недодано: соединение закрываем, иначе плеер по keep-alive
+            # ждал бы остаток Content-Length вечно. Обрыв увидит backend.
+            log.warning("proxy: %s", exc)
+            self.close_connection = True
 
 
-def _pump(opener: Opener, start: int, last: int, out) -> None:
-    """Байты start..last (включительно) — напрямую, кусками, с переподключением."""
+def _pump(opener: Opener, start: int, last: int, out) -> bool:
+    """Байты start..last (включительно) — напрямую, кусками, с переподключением.
+
+    False — CDN так и не отдал всё (тело недодано)."""
     offset = start
     failures = 0
     while offset <= last:
         chunk_end = min(offset + _CHUNK - 1, last)
+        before = offset
         try:
             with opener(offset, chunk_end) as response:
                 while offset <= chunk_end:
@@ -254,15 +285,20 @@ def _pump(opener: Opener, start: int, last: int, out) -> None:
                         break
                     out.write(data)
                     offset += len(data)
+            if offset <= chunk_end:
+                raise ConnectionError("CDN отдал меньше, чем просили")
             failures = 0
         except (BrokenPipeError, ConnectionResetError):
             raise
         except Exception as exc:
+            if offset > before:
+                failures = 0  # что-то пришло: сеть есть
             failures += 1
             if failures > _RECONNECTS:
                 log.warning("proxy: CDN оборвал поток на %d: %s", offset, exc)
-                return
+                return False
             time.sleep(_BACKOFF[min(failures - 1, len(_BACKOFF) - 1)])
+    return True
 
 
 class _Server(ThreadingHTTPServer):
@@ -272,6 +308,11 @@ class _Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self._ssl = _ssl_context()
         self._cache_dir = cache_dir
+        # .part прошлого запуска (Android мог убить процесс) — вон.
+        for leftover in cache_dir.glob("*.part") if cache_dir.is_dir() else ():
+            with contextlib.suppress(OSError):
+                leftover.unlink()
+        self._buffer_seq = 0
         self._sizes: dict[str, tuple[int, str]] = {}
         # Прямые файлы: ключ -> [ссылка, функция за свежей ссылкой].
         self._direct: dict[str, list] = {}
@@ -282,13 +323,21 @@ class _Server(ThreadingHTTPServer):
 
     def source_for(self, kind: str, ident: str) -> tuple[Opener, int, str]:
         """Как открыть кусок, размер файла и тип содержимого."""
+        key = f"{kind}-{ident}"
+        with self._lock:
+            live = self._buffer
+        if live is not None and live.key == key and not live.closed and key in self._sizes:
+            # Трек уже качается: перемотка в скачанное — без сети и без
+            # youtube_stream (протухшая ссылка без сети давала бы 502).
+            return live.opener, *self._sizes[key]
         if kind == "yt":
             stream = sources.youtube_stream(ident)
 
             def opener(start: int, end: int):
                 return self._open_youtube(ident, start, end)
 
-            total = stream.size or self._probe(f"yt-{ident}", opener)[0]
+            total = stream.size or self._probe(key, opener)[0]
+            self._sizes[key] = (total, stream.content_type)
             return opener, total, stream.content_type
         if ident not in self._direct:
             raise KeyError(f"неизвестный трек {ident}")
@@ -296,7 +345,7 @@ class _Server(ThreadingHTTPServer):
         def direct(start: int, end: int):
             return self._open_direct(ident, start, end)
 
-        total, content_type = self._probe(f"d-{ident}", direct)
+        total, content_type = self._probe(key, direct)
         return direct, total, content_type
 
     def _request(self, url: str, headers: dict, start: int, end: int):
@@ -342,27 +391,34 @@ class _Server(ThreadingHTTPServer):
             entry = self._direct.get(ident)
             if entry is None:
                 self._direct[ident] = [url, refresh]
-            else:
-                entry[1] = refresh  # ссылку не трогаем: буфер, может, уже качает
+            else:  # свежая ссылка — со следующего запроса к CDN
+                entry[0], entry[1] = url, refresh
 
     # --- буфер играющего трека --------------------------------------------
 
-    def buffer_for(self, key: str, total: int, opener: Opener) -> _Buffer:
+    def buffer_for(
+        self, key: str, total: int, opener: Opener, *, start: int = 0
+    ) -> _Buffer | None:
+        """Буфер трека key; новый — только запросом от начала файла.
+
+        Запрос хвоста (метаданные) или запоздалый запрос прошлого трека
+        буфер не заводит и чужой не закрывает: None, отдаём напрямую.
+        Создаётся под замком: два одновременных запроса получают один."""
         with self._lock:
             buffer = self._buffer
             if buffer is not None and buffer.key == key and not buffer.closed:
                 return buffer
-            old, self._buffer = buffer, None
+            if start > _JUMP:
+                return None
+            self._cache_dir.mkdir(parents=True, exist_ok=True)
+            self._buffer_seq += 1
+            path = self._cache_dir / f"{key}-{self._buffer_seq}.part"
+            old, self._buffer = buffer, _Buffer(key, total, opener, path)
+            self._buffer.start()
+            fresh = self._buffer
         if old is not None:
             old.close()
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
-        buffer = _Buffer(key, total, opener, self._cache_dir / f"{key}.part")
-        buffer.start()
-        with self._lock:
-            racer, self._buffer = self._buffer, buffer
-        if racer is not None:  # два запроса разом — живёт последний
-            racer.close()
-        return buffer
+        return fresh
 
     def has_buffer(self, key: str) -> bool:
         with self._lock:

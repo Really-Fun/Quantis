@@ -1670,7 +1670,6 @@ class AppController(QObject):
         self._load_palette(result)
         local = self._offline.path(result)
         if local is not None:  # скачан — играем файл, сеть не нужна
-            self._proxy.stop_buffering()
             QTimer.singleShot(
                 0, lambda r=row: self._on_resolved(r, QUrl.fromLocalFile(str(local)).toString())
             )
@@ -1706,6 +1705,8 @@ class AppController(QObject):
             self._run(
                 self._wave.started, (self._queue[row],), lambda _: None, lambda _: None
             )
+        if not self._proxy.is_proxied(url):
+            self._proxy.stop_buffering()  # файл с телефона или HLS: буфер не нужен
         self._player.setSource(QUrl(url))
         self._player.play()
         # Следующий выбираем сейчас (в перемешивании — тоже), его и готовим.
@@ -1799,19 +1800,19 @@ class AppController(QObject):
         )
 
     def _play_direct(self, track: Result, text: str) -> None:
-        row, position = self._current, self._player.position()
+        position = self._player.position()
         self._retried = track  # прямая ссылка уже свежая: второй раз не берём
 
         def done(url: str) -> None:
-            if row != self._current:
-                return
+            if self._track() is not track:
+                return  # пока ждали, включили другое (в том числе на той же строке)
             self._player.setSource(QUrl(url))
             if position > 0:
                 self._player.setPosition(position)
             self._player.play()
 
         def failed(_text: str) -> None:
-            if row == self._current:
+            if self._track() is track:
                 self._on_resolve_failed(f"Ошибка плеера: {text}")
 
         self._run(
@@ -1819,13 +1820,13 @@ class AppController(QObject):
         )
 
     def _wait_for_network(self, url: str) -> None:
-        row, position = self._current, self._player.position()
+        track, position = self._track(), self._player.position()
         self._loading = True
         self._set_status("Нет сети — трек продолжится, когда она появится")
         self.playStateChanged.emit()
 
         def again() -> None:
-            if row != self._current or not self._wants_play:
+            if self._track() is not track or not self._wants_play:
                 return
             self._player.setSource(QUrl(url))
             if position > 0:

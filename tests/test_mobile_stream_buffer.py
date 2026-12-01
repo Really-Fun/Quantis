@@ -162,8 +162,7 @@ def test_proxy_serves_direct_file_through_cuts(tmp_path):
             pass
 
         def do_GET(self):
-            start, end = stream_proxy._parse_range(self.headers.get("Range"))
-            end = len(DATA) - 1 if end is None else min(end, len(DATA) - 1)
+            start, end = stream_proxy._parse_range(self.headers.get("Range"), len(DATA))
             body = DATA[start : end + 1]
             self.send_response(206)
             self.send_header("Content-Type", "audio/mpeg")
@@ -200,3 +199,75 @@ def test_proxy_serves_direct_file_through_cuts(tmp_path):
         proxy.close()
         origin.shutdown()
     assert not list((tmp_path / "stream").glob("*.part"))  # файл убран при выходе
+
+
+def test_suffix_range_is_parsed():
+    assert stream_proxy._parse_range("bytes=-128", 1000) == (872, 999)
+    assert stream_proxy._parse_range("bytes=10-", 1000) == (10, 999)
+    assert stream_proxy._parse_range("bytes=10-19", 1000) == (10, 19)
+    assert stream_proxy._parse_range(None, 1000) == (0, 999)
+
+
+def _server(tmp_path):
+    return stream_proxy._Server(tmp_path / "stream")
+
+
+def test_concurrent_buffer_for_same_key_shares_one_buffer(tmp_path):
+    server = _server(tmp_path)
+    got = []
+    barrier = threading.Barrier(4)
+
+    def grab():
+        barrier.wait()
+        got.append(server.buffer_for("k", len(DATA), FlakyOpener(DATA)))
+
+    threads = [threading.Thread(target=grab) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    try:
+        assert len({id(b) for b in got}) == 1
+        assert read_all(got[0]) == DATA
+    finally:
+        server.drop_buffer()
+        server.server_close()
+
+
+def test_late_tail_request_of_old_track_keeps_current_buffer(tmp_path):
+    server = _server(tmp_path)
+    try:
+        current = server.buffer_for("b", len(DATA), FlakyOpener(DATA))
+        big = 60 * 1024 * 1024  # трек на 60 МБ, запрос его хвоста
+        assert server.buffer_for("a", big, FlakyOpener(DATA), start=big - 100) is None
+        assert not current.closed
+    finally:
+        server.drop_buffer()
+        server.server_close()
+
+
+def test_close_does_not_block_on_a_hung_download(tmp_path):
+    hang = threading.Event()
+
+    class Hung(io.BytesIO):
+        def read(self, n=-1):
+            hang.wait(10)
+            return b""
+
+    buf = make(lambda s, e: Hung(), tmp_path)
+    time.sleep(0.1)
+    t0 = time.monotonic()
+    buf.close()
+    assert time.monotonic() - t0 < 1.0
+    hang.set()
+
+
+def test_leftover_parts_are_removed_on_start(tmp_path):
+    stream_dir = tmp_path / "stream"
+    stream_dir.mkdir()
+    (stream_dir / "old.part").write_bytes(b"x")
+    proxy = stream_proxy.StreamProxy(tmp_path)
+    try:
+        assert not (stream_dir / "old.part").exists()
+    finally:
+        proxy.close()
