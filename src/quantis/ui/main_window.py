@@ -771,11 +771,69 @@ class QuantisMainWindow(QMainWindow):
                 self._bridge.schedule(self._stats_vm.play_year_top(index))
 
             overlay.play_requested.connect(play_top)
+            overlay.full_requested.connect(self._send_full_year_review)
+            overlay.login_requested.connect(self._year_review_login)
             self._year_review = overlay
             self._year_review_sound = sound
+        account = self._bundle.account
+        self._year_review.set_full_state(
+            "idle" if account is not None and account.is_logged_in else "login"
+        )
         self._year_review.set_sound_enabled(self._year_review_sound.enabled)
         self._year_review_sound.begin(focus_tracks(year))
         self._year_review.open(year)
+
+    def _year_review_login(self) -> None:
+        """Вход в аккаунт — на своей странице; итоги откроются заново после."""
+        if self._year_review is not None:
+            self._year_review.close_review()
+        self._goto_page(self.PAGE_MEMBER)
+
+    def _send_full_year_review(self) -> None:
+        """Сводка года — на сайт; ответ — ссылка на полные итоги в браузере."""
+        from quantis.services import year_review_upload
+        from quantis.version import __version__
+
+        overlay, year = self._year_review, self._stats_vm.snapshot.year
+        account = self._bundle.account
+        if overlay is None or year is None or account is None:
+            return
+        payload = year_review_upload.build_payload(
+            year.review, year.recent, app_version=__version__
+        )
+
+        def done(url: str) -> None:
+            overlay.set_full_state("done", url=url)
+            QDesktopServices.openUrl(QUrl(url))
+
+        async def run() -> None:
+            try:
+                url = await year_review_upload.upload(account, payload)
+            except year_review_upload.NotLoggedInError as exc:
+                message = str(exc)
+                self._bridge.invoke_main(
+                    lambda: overlay.set_full_state("login", message)
+                )
+            except year_review_upload.UploadError as exc:
+                message = str(exc)
+                self._bridge.invoke_main(
+                    lambda: overlay.set_full_state("error", message)
+                )
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).exception(
+                    "Итоги: не удалось отправить сводку"
+                )
+                self._bridge.invoke_main(
+                    lambda: overlay.set_full_state(
+                        "error", "Не получилось — попробуй ещё раз"
+                    )
+                )
+            else:
+                self._bridge.invoke_main(lambda: done(url))
+
+        self._bridge.schedule(run())
 
     def _ensure_plugins_page(self) -> PluginsPage:
         if self._plugins_page is None:

@@ -200,7 +200,7 @@ def test_overlay_slides_and_navigation(qapp, review_data) -> None:
     overlay.open(review_data)
 
     assert overlay.slide_keys[0] == "intro"
-    assert overlay.slide_keys[-1] == "summary"
+    assert overlay.slide_keys[-2:] == ["summary", "full"]
     assert {"top_artist", "artists", "top_track", "tracks", "rhythm"} <= set(
         overlay.slide_keys
     )

@@ -12,7 +12,7 @@ from quantis.database.sync_history import (
     ListeningRhythm,
     ListeningSummary,
 )
-from quantis.database.year_review import YearReview
+from quantis.database.year_review import RecentStats, YearReview
 from quantis.models import Track
 from quantis.models.playlist import RecommendationPlaylist
 from quantis.services.track_history import TrackHistoryService
@@ -20,6 +20,8 @@ from quantis.ui.models import TrackListModel
 from quantis.ui.viewmodels.base_viewmodel import BaseViewModel
 
 _LIST_LIMIT = 8
+# Строк на слайдах итогов года.
+_SLIDE_ROWS = 5
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,8 @@ class YearReviewData:
     top_tracks: tuple[Track, ...]
     artist_covers: tuple[Track | None, ...]
     first_track: Track | None = None
+    recent: RecentStats | None = None
+    recent_tracks: tuple[Track, ...] = ()
 
 
 class StatsViewModel(BaseViewModel):
@@ -121,8 +125,10 @@ class StatsViewModel(BaseViewModel):
         bridge.invoke_main(apply)
         covers = list(most) + [r.cover for r in artist_rows if r.cover is not None]
         if year is not None:
-            covers += list(year.top_tracks)
+            # Только то, что видно на слайдах: топ — 50 треков, их обложки не нужны.
+            covers += list(year.top_tracks[:_SLIDE_ROWS])
             covers += [t for t in year.artist_covers if t is not None]
+            covers += list(year.recent_tracks[:_SLIDE_ROWS])
         if covers:
             from quantis.ui.cover_prefetch import schedule_cover_prefetch
 
@@ -135,23 +141,31 @@ class StatsViewModel(BaseViewModel):
             )
 
     async def _load_year(self) -> YearReviewData | None:
-        review = await self._history.get_year_review()
+        review, recent = await asyncio.gather(
+            self._history.get_year_review(), self._history.get_recent_stats()
+        )
         if review.is_empty:
             return None
-        # Обложки артистов — их самые слушаемые треки года.
+        # Обложки артистов — их самые слушаемые треки года (только для слайдов).
+        artists = review.top_artists[:_SLIDE_ROWS]
+        recent_rows = recent.top_tracks[:_SLIDE_ROWS] if not recent.is_empty else ()
         entries = [t.as_entry() for t in review.top_tracks]
-        entries += [a.top_track.as_entry() for a in review.top_artists]
+        entries += [a.top_track.as_entry() for a in artists]
+        entries += [t.as_entry() for t in recent_rows]
         if review.first_track is not None:
             entries.append(review.first_track.as_entry())
         built = await self._history.build_tracks(entries)
-        n_top, n_art = len(review.top_tracks), len(review.top_artists)
+        n_top, n_art, n_rec = len(review.top_tracks), len(artists), len(recent_rows)
         if len(built) != len(entries):
-            return YearReviewData(review, (), (None,) * n_art)
+            return YearReviewData(review, (), (None,) * n_art, recent=recent)
+        tail = n_top + n_art + n_rec
         return YearReviewData(
             review=review,
             top_tracks=tuple(built[:n_top]),
             artist_covers=tuple(built[n_top : n_top + n_art]),
-            first_track=built[n_top + n_art] if review.first_track else None,
+            first_track=built[tail] if review.first_track else None,
+            recent=recent,
+            recent_tracks=tuple(built[n_top + n_art : tail]),
         )
 
     async def play_year_top(self, index: int = 0) -> None:

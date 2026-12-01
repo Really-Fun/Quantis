@@ -22,11 +22,13 @@ from PySide6.QtCore import (
     QStandardPaths,
     Qt,
     QTimer,
+    QUrl,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
     QConicalGradient,
+    QDesktopServices,
     QFont,
     QFontMetricsF,
     QGuiApplication,
@@ -336,6 +338,8 @@ class _Ctx:
     pal: CoverPalette
     s: float
     """Масштаб: 1.0 при короткой стороне окна 900 px."""
+    full_state: str = "idle"
+    full_message: str = ""
 
     @property
     def review(self) -> YearReview:
@@ -1008,6 +1012,130 @@ def _slide_discovery(p: QPainter, r: QRectF, t: float, c: _Ctx) -> None:
         )
 
 
+def _slide_recent(p: QPainter, r: QRectF, t: float, c: _Ctx) -> None:
+    s = c.s
+    recent = c.data.recent
+    if recent is None:
+        return
+    built = c.data.recent_tracks
+    rows = [
+        (
+            tr.title,
+            tr.author,
+            tr.listens,
+            built[i] if i < len(built) else None,
+            f"Сейчас на повторе · последние {recent.days // 7} недели",
+        )
+        for i, tr in enumerate(recent.top_tracks[:5])
+    ]
+    _rank_rows(p, r.adjusted(0, 0, 0, -48 * s), t, c, rows, round_covers=False)
+    parts = [
+        f"{recent.listens} "
+        f"{plural(recent.listens, 'прослушивание', 'прослушивания', 'прослушиваний')}"
+        f" за {recent.days} {plural(recent.days, 'день', 'дня', 'дней')}"
+    ]
+    if recent.top_artists:
+        parts.append(f"главный артист — {recent.top_artists[0][0]}")
+    _draw_text(
+        p,
+        QRectF(r.left(), r.bottom() - 34 * s, r.width(), 30 * s),
+        "  ·  ".join(parts),
+        _text_font(18 * s, QFont.Weight.DemiBold),
+        _WHITE,
+        _ease(t, 1.2, 0.6) * 0.8,
+    )
+
+
+FULL_SENT = (
+    "Топ-50 треков и артистов года",
+    "Прослушивания по месяцам, дням недели и часам",
+    "Что слушал последние 3 недели",
+)
+FULL_NOT_SENT = "Не отправляется: история по минутам, позиции в треках, список лайков"
+
+
+def _slide_full(p: QPainter, r: QRectF, t: float, c: _Ctx) -> None:
+    s = c.s
+    y = _column(p, r, t, c, "Полные итоги года")
+    # Блок ~470 px — по центру свободной высоты, а не прижат к верху.
+    y += max(0.0, (r.bottom() - y - 470 * s) / 2 - 20 * s)
+    a = _ease(t, 0.2, 0.7)
+    y += _draw_text(
+        p,
+        QRectF(r.left(), y, r.width(), 80 * s),
+        "Это ещё не всё",
+        _fit_font(_display_font, "Это ещё не всё", 58 * s, r.width()),
+        _WHITE,
+        a,
+        dy=(1 - a) * 16,
+    )
+    y += 6 * s + _draw_text(
+        p,
+        QRectF(r.left(), y + 6 * s, r.width(), 64 * s),
+        "Все 50 треков и артистов, графики и подробности — на quantis-player.ru",
+        _text_font(21 * s),
+        _WHITE,
+        _ease(t, 0.5, 0.6) * 0.85,
+    )
+    # Что именно уйдёт на сайт — до нажатия, а не мелким шрифтом потом.
+    box = QRectF(r.left() + r.width() * 0.08, y + 34 * s, r.width() * 0.84, 210 * s)
+    e = _ease(t, 0.8, 0.7)
+    p.save()
+    p.setOpacity(e)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(_with_alpha(_WHITE, 0.16), 1.2))
+    p.setBrush(_with_alpha(_WHITE, 0.08))
+    p.drawRoundedRect(box, 24 * s, 24 * s)
+    p.restore()
+    left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    inner = box.adjusted(28 * s, 22 * s, -28 * s, -18 * s)
+    _draw_text(
+        p,
+        QRectF(inner.left(), inner.top(), inner.width(), 26 * s),
+        "ОТПРАВИМ НА САЙТ",
+        _kicker_font(13 * s),
+        lerp_color(_WHITE, c.pal.accent, 0.35),
+        e,
+        align=left,
+    )
+    for i, line in enumerate(FULL_SENT):
+        _draw_text(
+            p,
+            QRectF(
+                inner.left(), inner.top() + (36 + i * 34) * s, inner.width(), 30 * s
+            ),
+            f"✓  {line}",
+            _text_font(18 * s, QFont.Weight.DemiBold),
+            _WHITE,
+            e,
+            align=left,
+        )
+    _draw_text(
+        p,
+        QRectF(inner.left(), inner.bottom() - 26 * s, inner.width(), 26 * s),
+        FULL_NOT_SENT,
+        _text_font(14 * s),
+        _WHITE,
+        e * 0.6,
+        align=left,
+    )
+    status = {
+        "login": "Нужен вход в аккаунт Quantis",
+        "sending": "Отправляем сводку…",
+        "done": "Готово — полные итоги открыты в браузере",
+    }.get(c.full_state, c.full_message if c.full_state == "error" else "")
+    if status:
+        pulse = 0.7 + 0.3 * math.sin(t * 5) if c.full_state == "sending" else 1.0
+        _draw_text(
+            p,
+            QRectF(r.left(), box.bottom() + 26 * s, r.width(), 30 * s),
+            status,
+            _text_font(18 * s, QFont.Weight.Bold),
+            _WHITE if c.full_state != "error" else QColor(255, 190, 190),
+            pulse,
+        )
+
+
 def render_card(
     p: QPainter,
     rect: QRectF,
@@ -1220,6 +1348,10 @@ def _first_artist_cover(d: YearReviewData) -> Track | None:
     return d.artist_covers[0] if d.artist_covers else None
 
 
+def _first_recent_cover(d: YearReviewData) -> Track | None:
+    return d.recent_tracks[0] if d.recent_tracks else None
+
+
 def _first_track_cover(d: YearReviewData) -> Track | None:
     return d.top_tracks[0] if d.top_tracks else None
 
@@ -1244,7 +1376,9 @@ def focus_track(key: str, data: YearReviewData) -> Track | None:
         "tracks": top(0),
         "rhythm": top(1),
         "discovery": top(1),
+        "recent": data.recent_tracks[0] if data.recent_tracks else top(0),
         "summary": top(0),
+        "full": top(0),
     }.get(key)
 
 
@@ -1290,6 +1424,9 @@ def build_slides(data: YearReviewData) -> list[_Slide]:
             )
     slides.append(_Slide("rhythm", _slide_rhythm, 1))
     slides.append(_Slide("discovery", _slide_discovery, 2))
+    recent = data.recent
+    if recent is not None and len(recent.top_tracks) >= 3:
+        slides.append(_Slide("recent", _slide_recent, 3, _first_recent_cover))
     slides.append(
         _Slide(
             "summary",
@@ -1302,6 +1439,8 @@ def build_slides(data: YearReviewData) -> list[_Slide]:
             ),
         )
     )
+    # Кнопки этого слайда зависят от входа и отправки — см. _full_actions.
+    slides.append(_Slide("full", _slide_full, 1))
     return slides
 
 
@@ -1450,6 +1589,9 @@ class YearReviewOverlay(QWidget):
     track_focus_changed = Signal(object)
     """Трек, чей главный момент звучит на этом слайде (None — тишина)."""
     sound_toggled = Signal(bool)
+    full_requested = Signal()
+    """«Получить полные итоги»: отправить сводку на сайт."""
+    login_requested = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -1472,6 +1614,9 @@ class YearReviewOverlay(QWidget):
         self._toast = ""
         self._toast_until = 0.0
         self._sound_on = True
+        self._full_state = "idle"
+        self._full_message = ""
+        self._full_url = ""
         self._now_playing = ""
         self._now_playing_at = 0.0
         self._timer = QTimer(self)
@@ -1519,6 +1664,23 @@ class YearReviewOverlay(QWidget):
     def set_sound_enabled(self, enabled: bool) -> None:
         self._sound_on = bool(enabled)
         self.update()
+
+    def set_full_state(self, state: str, message: str = "", url: str = "") -> None:
+        """idle / login / sending / done / error — для слайда «Полные итоги»."""
+        self._full_state, self._full_message = state, message
+        if url:
+            self._full_url = url
+        if self._slides and self._slides[self._index].key == "full":
+            self._rebuild_actions()
+        self.update()
+
+    def _full_actions(self) -> tuple[tuple[str, str], ...]:
+        return {
+            "login": (("Войти в аккаунт Quantis", "login"),),
+            "sending": (),
+            "done": (("Открыть полные итоги", "open"), ("Отправить заново", "full")),
+            "error": (("Попробовать снова", "full"),),
+        }.get(self._full_state, (("Получить полные итоги", "full"),))
 
     def set_now_playing(self, text: str) -> None:
         if text != self._now_playing:
@@ -1585,7 +1747,8 @@ class YearReviewOverlay(QWidget):
             if widget is not None:
                 widget.deleteLater()
         slide = self._slides[self._index]
-        for i, (label, action) in enumerate(slide.actions):
+        actions = self._full_actions() if slide.key == "full" else slide.actions
+        for i, (label, action) in enumerate(actions):
             btn = QPushButton(label, self._actions)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1593,7 +1756,7 @@ class YearReviewOverlay(QWidget):
             btn.setObjectName(f"yearReview_{action}")
             btn.clicked.connect(lambda _c=False, a=action: self._run_action(a))
             self._actions_row.addWidget(btn)
-        self._actions.setVisible(bool(slide.actions))
+        self._actions.setVisible(bool(actions))
 
     def _run_action(self, action: str) -> None:
         if action == "play_top":
@@ -1602,6 +1765,13 @@ class YearReviewOverlay(QWidget):
         elif action == "play_all":
             self.play_requested.emit(0)
             self._show_toast("Играет топ года")
+        elif action == "full":
+            self.set_full_state("sending")
+            self.full_requested.emit()
+        elif action == "login":
+            self.login_requested.emit()
+        elif action == "open" and self._full_url:
+            QDesktopServices.openUrl(QUrl(self._full_url))
         elif action == "save":
             self._save_card()
         elif action == "copy":
@@ -1677,7 +1847,13 @@ class YearReviewOverlay(QWidget):
         s = self._scale()
         width = min(w - 80 * s, 780 * s)
         bottom = (
-            110 * s if self._slides and self._slides[self._index].actions else 60 * s
+            110 * s
+            if self._slides
+            and (
+                self._slides[self._index].actions
+                or self._slides[self._index].key == "full"
+            )
+            else 60 * s
         )
         return QRectF((w - width) / 2, 80 * s, width, max(100.0, h - 80 * s - bottom))
 
@@ -1791,7 +1967,13 @@ class YearReviewOverlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         full = QRectF(self.rect())
         paint_backdrop(p, full, self._pal, self._clock)
-        ctx = _Ctx(self._data, self._pal, self._scale())
+        ctx = _Ctx(
+            self._data,
+            self._pal,
+            self._scale(),
+            full_state=self._full_state,
+            full_message=self._full_message,
+        )
         self._slides[self._index].paint(p, self._content_rect(), self._slide_t, ctx)
         self._paint_progress(p, ctx.s)
         self._paint_close(p, ctx.s)

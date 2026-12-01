@@ -20,6 +20,11 @@ from quantis.utils.artists import primary_artist
 TOP_LIMIT = 5
 # Треков больше, чем на слайде: из них собирается плейлист «Топ года».
 TOP_TRACKS_LIMIT = 50
+# Артистов тоже больше: полные итоги на сайте показывают весь список.
+TOP_ARTISTS_LIMIT = 50
+# «Последнее время» — столько дней до сегодняшнего включительно.
+RECENT_DAYS = 21
+RECENT_LIMIT = 10
 # Трек без длительности считаем средней песней; мега-миксы — не дольше 20 мин.
 _FALLBACK_TRACK_MS = 180_000
 _TRACK_CAP_MS = 20 * 60 * 1000
@@ -207,7 +212,7 @@ def fetch_year_review(year: int, db_path: Path | None = None) -> YearReview:
         group["tracks"] += 1
     top_artists = sorted(
         artists.values(), key=lambda g: (-g["listens"], g["name"].casefold())
-    )[:TOP_LIMIT]
+    )[:TOP_ARTISTS_LIMIT]
 
     # Достроенные события (exact=False) лежат кучей на last_played_at: для
     # месяцев и активных дней годятся, а час, день недели и день-рекорд они
@@ -283,3 +288,93 @@ def review_year(today: date | None = None, db_path: Path | None = None) -> int:
         if had:
             return today.year - 1
     return today.year
+
+
+@dataclass(frozen=True, slots=True)
+class RecentStats:
+    """Что слушалось последние ``days`` дней — только по точному журналу."""
+
+    days: int
+    start: date
+    end: date
+    listens: int = 0
+    top_tracks: tuple[YearTrack, ...] = ()
+    top_artists: tuple[tuple[str, int], ...] = ()
+    """(артист, прослушиваний)."""
+    daily: tuple[int, ...] = ()
+    """Прослушивания по дням, от ``start`` до ``end``."""
+
+    @property
+    def is_empty(self) -> bool:
+        return self.listens == 0
+
+
+def fetch_recent_stats(
+    days: int = RECENT_DAYS,
+    today: date | None = None,
+    db_path: Path | None = None,
+) -> RecentStats:
+    today = today or date.today()
+    start_day = today - timedelta(days=days - 1)
+    start = int(datetime.combine(start_day, datetime.min.time()).timestamp())
+    end = int(
+        datetime.combine(today + timedelta(days=1), datetime.min.time()).timestamp()
+    )
+    with _connect(db_path) as conn:
+        ensure_schema(conn)
+        rows = conn.execute(
+            """
+            SELECT l.track_key, l.author AS log_author, l.played_at,
+                   h.title, h.author, h.source, h.duration_ms
+            FROM listen_log AS l
+            LEFT JOIN track_history AS h ON h.track_key = l.track_key
+            WHERE l.played_at >= ? AND l.played_at < ?;
+            """,
+            (start, end),
+        ).fetchall()
+    if not rows:
+        return RecentStats(days, start_day, today, daily=(0,) * days)
+
+    per_track: Counter[str] = Counter()
+    meta: dict[str, Any] = {}
+    daily = [0] * days
+    for row in rows:
+        key = str(row["track_key"])
+        per_track[key] += 1
+        meta.setdefault(key, row)
+        index = (datetime.fromtimestamp(int(row["played_at"])).date() - start_day).days
+        if 0 <= index < days:
+            daily[index] += 1
+
+    def track_of(key: str) -> YearTrack:
+        row = meta[key]
+        source = row["source"] or (key.split(":", 1)[0] if ":" in key else "youtube")
+        return YearTrack(
+            track_key=key,
+            title=str(row["title"] or key),
+            author=str(row["author"] or row["log_author"] or ""),
+            source=str(source),
+            duration_ms=int(row["duration_ms"] or 0),
+            listens=per_track[key],
+        )
+
+    tracks = sorted(
+        (track_of(k) for k in per_track), key=lambda t: (-t.listens, t.title.casefold())
+    )
+    artists: Counter[str] = Counter()
+    names: dict[str, str] = {}
+    for track in tracks:
+        name = primary_artist(track.author)
+        if name:
+            names.setdefault(name.casefold(), name)
+            artists[name.casefold()] += track.listens
+    top_artists = sorted(artists.items(), key=lambda kv: (-kv[1], kv[0]))[:RECENT_LIMIT]
+    return RecentStats(
+        days=days,
+        start=start_day,
+        end=today,
+        listens=len(rows),
+        top_tracks=tuple(tracks[:RECENT_LIMIT]),
+        top_artists=tuple((names[k], n) for k, n in top_artists),
+        daily=tuple(daily),
+    )

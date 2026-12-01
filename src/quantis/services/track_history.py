@@ -11,7 +11,13 @@ from quantis.database.sync_history import (
     ListeningRhythm,
     ListeningSummary,
 )
-from quantis.database.year_review import YearReview, fetch_year_review, review_year
+from quantis.database.year_review import (
+    RecentStats,
+    YearReview,
+    fetch_recent_stats,
+    fetch_year_review,
+    review_year,
+)
 from quantis.models import RecentlyPlayedPlaylist, Track
 from quantis.providers import TrackManager
 from quantis.services.mixes import MixPlaylist, build_mixes, plan_mixes
@@ -153,6 +159,9 @@ class TrackHistoryService:
         if year is None:
             year = await asyncio.to_thread(review_year)
         return await asyncio.to_thread(fetch_year_review, year)
+
+    async def get_recent_stats(self) -> RecentStats:
+        return await asyncio.to_thread(fetch_recent_stats)
 
     async def build_tracks(self, entries: list[dict]) -> list[Track]:
         if not entries:
