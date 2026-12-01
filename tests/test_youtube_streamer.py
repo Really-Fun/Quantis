@@ -185,7 +185,18 @@ def test_slim_info_drops_heavy_fields() -> None:
     assert "description" not in slim
     assert "thumbnails" not in slim
     assert "automatic_captions" not in slim
-    assert "heatmap" not in slim
+    assert "heatmap" not in slim  # не точки графика — отброшено
+    assert slim["duration"] == 201
+
+    # Настоящий график «самые пересматриваемые» — компактно, для итогов года.
+    points = [
+        {"start_time": i * 2.0, "end_time": i * 2.0 + 2, "value": i / 300}
+        for i in range(300)
+    ]
+    kept = slim_youtube_info({**fat, "heatmap": points})
+    assert kept is not None
+    assert len(kept["heatmap"]) == 120
+    assert kept["heatmap"][1] == {"start_time": 2.0, "value": 1 / 300}
     assert slim["duration"] == 201
     assert all(fmt.get("url") for fmt in slim["formats"])
 

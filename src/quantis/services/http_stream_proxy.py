@@ -134,12 +134,13 @@ class LocalHttpStreamProxy:
         self._port = int(self._runner.addresses[0][1])
         logger.info("HTTP stream proxy: 127.0.0.1:%s", self._port)
 
-    async def mount(self, track: Track, url: str) -> str:
+    async def mount(self, track: Track, url: str, *, cache: bool = True) -> str:
+        """``cache=False`` — фрагмент (итоги года): кэш играющего не трогаем."""
         await self.ensure_started()
         key = _route_key(track)
         self._tracks[key] = track
         self._urls[key] = (url, time.monotonic())
-        if self._listen_cache:
+        if self._listen_cache and cache:
             await self._start_download(key, track)
         return self.local_url(track)
 

@@ -57,6 +57,7 @@ class _AttemptLogger:
         self._record(message)
         logger.error("%s", message)
 
+
 # Ссылки googlevideo живут ~6 ч: 20 минут кэша — с большим запасом.
 _INFO_CACHE_TTL_SEC = 20 * 60.0
 _INFO_CACHE_MAX = 32
@@ -82,6 +83,20 @@ _SLIM_INFO_KEYS = (
     "width",
     "height",
 )
+# «Самые пересматриваемые» места — главный момент трека в итогах года.
+# Храним только время и значение: точек у YouTube около сотни.
+_HEATMAP_MAX_POINTS = 120
+
+
+def _slim_heatmap(raw: Any) -> list[dict[str, float]] | None:
+    if not isinstance(raw, list):
+        return None
+    points = [
+        {"start_time": float(p["start_time"]), "value": float(p["value"])}
+        for p in raw[:_HEATMAP_MAX_POINTS]
+        if isinstance(p, dict) and "start_time" in p and "value" in p
+    ]
+    return points or None
 
 
 def _slim_format(fmt: dict[str, Any]) -> dict[str, Any]:
@@ -104,6 +119,9 @@ def slim_youtube_info(info: dict[str, Any] | None) -> dict[str, Any] | None:
     for key in _SLIM_INFO_KEYS:
         if key in info:
             slim[key] = info[key]
+    heatmap = _slim_heatmap(info.get("heatmap"))
+    if heatmap:
+        slim["heatmap"] = heatmap
     return slim
 
 
@@ -204,6 +222,13 @@ class AsyncYoutubeStreamer(AsyncStreamerInterface):
             self._video_cache.clear()
             self._rate_limit_until = 0.0
             self._rate_limit_failures = 0
+
+    def heatmap(self, track_id: str) -> list[dict[str, Any]] | None:
+        """График «самые пересматриваемые» из уже полученного ответа yt-dlp."""
+        for info in (self._cached_info(track_id), self._cached_video_info(track_id)):
+            if info and info.get("heatmap"):
+                return list(info["heatmap"])
+        return None
 
     def _cached_info(self, track_id: str) -> dict[str, Any] | None:
         return self._cached_from(self._info_cache, track_id)

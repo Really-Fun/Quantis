@@ -248,6 +248,7 @@ class QuantisMainWindow(QMainWindow):
         self._search_page: SearchPage | None = None
         self._stats_page: StatsPage | None = None
         self._year_review = None
+        self._year_review_sound = None
         self._plugins_page: PluginsPage | None = None
         self._member_page: MemberPage | None = None
         self._settings_page: SettingsPage | None = None
@@ -747,13 +748,33 @@ class QuantisMainWindow(QMainWindow):
         year = self._stats_vm.snapshot.year
         if year is None:
             return
-        if self._year_review is None:
-            from quantis.ui.views.year_review import YearReviewOverlay
+        from quantis.ui.views.year_review import YearReviewOverlay, focus_tracks
 
-            self._year_review = YearReviewOverlay(self._shell)
-            self._year_review.play_requested.connect(
-                lambda index: self._bridge.schedule(self._stats_vm.play_year_top(index))
+        if self._year_review is None:
+            from quantis.ui.year_review_sound import YearReviewSound
+
+            sound = YearReviewSound(
+                self._bridge,
+                self._bundle.music.streamer,
+                self._bundle.playback.player,
+                self._bundle.music.provider,
+                parent=self,
             )
+            overlay = YearReviewOverlay(self._shell)
+            overlay.track_focus_changed.connect(sound.focus)
+            overlay.sound_toggled.connect(sound.set_enabled)
+            overlay.closed.connect(sound.end)
+            sound.now_playing_changed.connect(overlay.set_now_playing)
+
+            def play_top(index: int) -> None:
+                sound.take_over()  # дальше играет основной плеер
+                self._bridge.schedule(self._stats_vm.play_year_top(index))
+
+            overlay.play_requested.connect(play_top)
+            self._year_review = overlay
+            self._year_review_sound = sound
+        self._year_review.set_sound_enabled(self._year_review_sound.enabled)
+        self._year_review_sound.begin(focus_tracks(year))
         self._year_review.open(year)
 
     def _ensure_plugins_page(self) -> PluginsPage:

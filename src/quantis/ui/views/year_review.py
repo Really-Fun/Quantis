@@ -1224,6 +1224,40 @@ def _first_track_cover(d: YearReviewData) -> Track | None:
     return d.top_tracks[0] if d.top_tracks else None
 
 
+def focus_track(key: str, data: YearReviewData) -> Track | None:
+    """Чей главный момент звучит на слайде: у каждого блока свой трек."""
+    tops = data.top_tracks
+
+    def top(i: int) -> Track | None:
+        if len(tops) > i:
+            return tops[i]
+        return tops[0] if tops else None
+
+    artist = data.artist_covers[0] if data.artist_covers else None
+    return {
+        "intro": top(2),
+        "minutes": top(2),
+        "days": top(2),
+        "top_artist": artist or top(0),
+        "artists": artist or top(0),
+        "top_track": top(0),
+        "tracks": top(0),
+        "rhythm": top(1),
+        "discovery": top(1),
+        "summary": top(0),
+    }.get(key)
+
+
+def focus_tracks(data: YearReviewData) -> list[Track]:
+    """Треки слайдов по порядку, без повторов — для предзагрузки моментов."""
+    seen: dict[str, Track] = {}
+    for slide in build_slides(data):
+        track = focus_track(slide.key, data)
+        if track is not None:
+            seen.setdefault(f"{track.source}:{track.track_id}", track)
+    return list(seen.values())
+
+
 def build_slides(data: YearReviewData) -> list[_Slide]:
     rv = data.review
     slides = [
@@ -1413,6 +1447,9 @@ class YearReviewOverlay(QWidget):
     play_requested = Signal(int)
     """Индекс трека в топе года, с которого играть (весь топ — плейлистом)."""
     closed = Signal()
+    track_focus_changed = Signal(object)
+    """Трек, чей главный момент звучит на этом слайде (None — тишина)."""
+    sound_toggled = Signal(bool)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -1434,6 +1471,9 @@ class YearReviewOverlay(QWidget):
         self._pal_mix = 1.0
         self._toast = ""
         self._toast_until = 0.0
+        self._sound_on = True
+        self._now_playing = ""
+        self._now_playing_at = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(_FPS_MS)
         self._timer.timeout.connect(self._tick)
@@ -1476,6 +1516,22 @@ class YearReviewOverlay(QWidget):
         self._last_tick = monotonic()
         self._timer.start()
 
+    def set_sound_enabled(self, enabled: bool) -> None:
+        self._sound_on = bool(enabled)
+        self.update()
+
+    def set_now_playing(self, text: str) -> None:
+        if text != self._now_playing:
+            self._now_playing = text
+            self._now_playing_at = self._clock
+            self.update()
+
+    def toggle_sound(self) -> None:
+        self._sound_on = not self._sound_on
+        self._show_toast("Звук включён" if self._sound_on else "Без звука")
+        self.sound_toggled.emit(self._sound_on)
+        self.update()
+
     def close_review(self) -> None:
         if self.isHidden():
             return
@@ -1516,6 +1572,10 @@ class YearReviewOverlay(QWidget):
         self._pal_to = self._slide_palette(index)
         self._pal_mix = 0.0
         self._rebuild_actions()
+        if self._data is not None:
+            self.track_focus_changed.emit(
+                focus_track(self._slides[index].key, self._data)
+            )
         self.update()
 
     def _rebuild_actions(self) -> None:
@@ -1628,6 +1688,9 @@ class YearReviewOverlay(QWidget):
         s = self._scale()
         return QRectF(self.width() - 64 * s, 30 * s, 40 * s, 40 * s)
 
+    def _sound_rect(self) -> QRectF:
+        return self._close_rect().translated(-52 * self._scale(), 0)
+
     # ----------------------------------------------------------- события
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -1650,6 +1713,7 @@ class YearReviewOverlay(QWidget):
                 Qt.Key.Key_Left,
                 Qt.Key.Key_Right,
                 Qt.Key.Key_Escape,
+                Qt.Key.Key_M,
             ):
                 event.accept()
                 return True
@@ -1665,6 +1729,8 @@ class YearReviewOverlay(QWidget):
             self.prev_slide()
         elif key == Qt.Key.Key_Space:
             self._paused = not self._paused
+        elif key == Qt.Key.Key_M:
+            self.toggle_sound()
         else:
             super().keyPressEvent(event)
 
@@ -1673,6 +1739,9 @@ class YearReviewOverlay(QWidget):
             return
         if self._close_rect().contains(event.position()):
             self.close_review()
+            return
+        if self._sound_rect().contains(event.position()):
+            self.toggle_sound()
             return
         self._press_at = monotonic()
         self._paused = True
@@ -1697,7 +1766,10 @@ class YearReviewOverlay(QWidget):
             self.prev_slide()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        over_close = self._close_rect().contains(event.position())
+        pos = event.position()
+        over_close = self._close_rect().contains(pos) or self._sound_rect().contains(
+            pos
+        )
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
             if over_close
@@ -1723,6 +1795,8 @@ class YearReviewOverlay(QWidget):
         self._slides[self._index].paint(p, self._content_rect(), self._slide_t, ctx)
         self._paint_progress(p, ctx.s)
         self._paint_close(p, ctx.s)
+        self._paint_sound(p, ctx.s)
+        self._paint_now_playing(p, ctx.s)
         if (
             self._paused
             and self._press_at is None
@@ -1779,6 +1853,75 @@ class YearReviewOverlay(QWidget):
         p.drawLine(QPointF(c.x() - k, c.y() - k), QPointF(c.x() + k, c.y() + k))
         p.drawLine(QPointF(c.x() - k, c.y() + k), QPointF(c.x() + k, c.y() - k))
         p.restore()
+
+    def _paint_sound(self, p: QPainter, s: float) -> None:
+        rect = self._sound_rect()
+        c = rect.center()
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(255, 255, 255, 34))
+        p.drawEllipse(rect)
+        white = QColor(255, 255, 255, 230)
+        if self._sound_on and self._now_playing:
+            # Играет — три «живых» столбика эквалайзера.
+            bar = rect.width() * 0.1
+            for i in range(3):
+                h = rect.height() * (
+                    0.18 + 0.2 * (0.5 + 0.5 * math.sin(self._clock * 7 + i * 1.9))
+                )
+                x = c.x() + (i - 1) * bar * 1.9 - bar / 2
+                p.setBrush(white)
+                p.drawRoundedRect(
+                    QRectF(x, c.y() + rect.height() * 0.2 - h, bar, h), bar / 2, bar / 2
+                )
+        else:
+            k = rect.width() / 40
+            speaker = QPainterPath()
+            speaker.moveTo(c.x() - 9 * k, c.y() - 4 * k)
+            speaker.lineTo(c.x() - 4 * k, c.y() - 4 * k)
+            speaker.lineTo(c.x() + 2 * k, c.y() - 9 * k)
+            speaker.lineTo(c.x() + 2 * k, c.y() + 9 * k)
+            speaker.lineTo(c.x() - 4 * k, c.y() + 4 * k)
+            speaker.lineTo(c.x() - 9 * k, c.y() + 4 * k)
+            speaker.closeSubpath()
+            p.setBrush(white)
+            p.drawPath(speaker)
+            pen = QPen(white, 2.0 * s)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            if self._sound_on:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawArc(
+                    QRectF(c.x() - 4 * k, c.y() - 7 * k, 14 * k, 14 * k),
+                    -45 * 16,
+                    90 * 16,
+                )
+            else:
+                p.drawLine(
+                    QPointF(c.x() + 6 * k, c.y() - 4 * k),
+                    QPointF(c.x() + 12 * k, c.y() + 4 * k),
+                )
+                p.drawLine(
+                    QPointF(c.x() + 6 * k, c.y() + 4 * k),
+                    QPointF(c.x() + 12 * k, c.y() - 4 * k),
+                )
+        p.restore()
+
+    def _paint_now_playing(self, p: QPainter, s: float) -> None:
+        if not self._sound_on or not self._now_playing:
+            return
+        alpha = min(1.0, (self._clock - self._now_playing_at) / 0.6) * 0.75
+        rect = QRectF(28 * s, self.height() - 52 * s, self.width() * 0.3, 26 * s)
+        _draw_text(
+            p,
+            rect,
+            f"♪  {self._now_playing}",
+            _text_font(14 * s, QFont.Weight.DemiBold),
+            _WHITE,
+            alpha,
+            align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
 
     def _paint_toast(self, p: QPainter, s: float, alpha: float) -> None:
         font = _text_font(15 * s, QFont.Weight.Bold)

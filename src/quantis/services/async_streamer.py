@@ -207,6 +207,26 @@ class AsyncStreamer(AsyncStreamerInterface):
             return await self._http_proxy.mount(track, url)
         return url
 
+    async def open_preview(self, track: Track) -> str | None:
+        """Адрес для фрагмента трека в отдельном плеере (всегда Qt).
+
+        Через локальный прокси, но без файла-кэша: иначе фрагмент удалил бы
+        кэш трека, который сейчас играет (#28).
+        """
+        cached = self._http_proxy.cached_url(track)
+        if cached is not None:
+            return cached
+        url = await self.get_stream_url(track)
+        if not url or is_hls_url(url):
+            return None  # HLS Qt Multimedia не откроет
+        self._buffer_loop = get_running_loop()
+        return await self._http_proxy.mount(track, url, cache=False)
+
+    def youtube_heatmap(self, track: Track) -> list[dict] | None:
+        if str(track.source).lower() != TrackSource.YOUTUBE:
+            return None
+        return self._youtube.heatmap(str(track.track_id))
+
     async def prefetch_stream(self, track: Track) -> None:
         try:
             await self.get_stream_url(track)
