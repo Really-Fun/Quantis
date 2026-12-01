@@ -24,6 +24,11 @@ Item {
     Behavior on accent2 { ColorAnimation { duration: 900 } }
     Behavior on glow { ColorAnimation { duration: 900 } }
     Behavior on deep { ColorAnimation { duration: 900 } }
+    // Акцент для ТЕКСТА на тёмном фоне. Сам accent подобран под белый текст
+    // поверх него (кнопки) и бывает тёмным: строкой на фоне он давал до
+    // 3:1. Тот же оттенок, светлота не ниже 0,68 — от 4,9:1 при любом цвете.
+    readonly property color accentInk: Qt.hsla(accent.hslHue, Math.min(accent.hslSaturation, 0.72),
+                                               Math.max(accent.hslLightness, 0.68), 1)
     readonly property color accentPink: "#FF2A7F"
     readonly property color accentCyan: "#00D8F0"
 
@@ -56,10 +61,16 @@ Item {
     FontLoader { id: unbounded; source: "fonts/Unbounded-SemiBold.ttf" }
     FontLoader { source: "fonts/Unbounded-Bold.ttf" }
 
+    // 3:05, а с часа — 1:54:09 (миксы и концерты), не «114:09».
     function formatTime(ms) {
         var total = Math.max(0, Math.floor(ms / 1000))
         var seconds = total % 60
-        return Math.floor(total / 60) + ":" + (seconds < 10 ? "0" : "") + seconds
+        var minutes = Math.floor(total / 60) % 60
+        var hours = Math.floor(total / 3600)
+        var ss = (seconds < 10 ? "0" : "") + seconds
+        if (hours > 0)
+            return hours + ":" + (minutes < 10 ? "0" : "") + minutes + ":" + ss
+        return minutes + ":" + ss
     }
 
     // Запасной градиент, пока обложка грузится или если её нет.

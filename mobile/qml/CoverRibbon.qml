@@ -108,6 +108,7 @@ ColumnLayout {
             width: ribbon.tile
             height: ribbon.tile + 64
             padding: 0
+            verticalPadding: 0 // у Material своё 8, оно перекрывает padding
             Accessible.name: label + (modelData.subtitle ? ", " + modelData.subtitle : "")
             onClicked: ribbon.picked(modelData, index)
             background: Item {}

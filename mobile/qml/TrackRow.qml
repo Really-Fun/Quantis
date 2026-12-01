@@ -52,7 +52,7 @@ ItemDelegate {
                 Text {
                     Layout.fillWidth: true
                     text: row.title
-                    color: row.current ? theme.accent : theme.text
+                    color: row.current ? theme.accentInk : theme.text
                     font.family: theme.ui
                     font.pixelSize: 16
                     font.weight: Font.DemiBold

@@ -46,6 +46,11 @@ ApplicationWindow {
     // снизу на телефоне). Поэтому своих отступов не добавляем.
     readonly property real safeTop: 0
     readonly property real safeBottom: 0
+    // А шторки (Drawer) живут в слое Overlay, мимо отступов окна, и на
+    // Android 15+ (окно от края до края) ложились под строку состояния и
+    // панель навигации: шапка плеера налезала на часы. Им — отступы SafeArea.
+    readonly property real sheetTop: SafeArea.margins.top
+    readonly property real sheetBottom: SafeArea.margins.bottom
 
     Item {
         anchors.fill: parent
@@ -118,7 +123,7 @@ ApplicationWindow {
         z: 1 // открывается поверх плеера
         width: window.width
         height: window.height * 0.72
-        bottomPadding: window.safeBottom
+        bottomPadding: window.sheetBottom
     }
 
     PlaylistDialog {
@@ -133,7 +138,7 @@ ApplicationWindow {
         z: 1
         width: window.width
         height: window.height * 0.86
-        bottomPadding: window.safeBottom
+        bottomPadding: window.sheetBottom
     }
 
     PlayerSheet {
@@ -141,8 +146,8 @@ ApplicationWindow {
         objectName: "playerSheet"
         width: window.width
         height: window.height
-        topPadding: window.safeTop
-        bottomPadding: window.safeBottom
+        topPadding: window.sheetTop
+        bottomPadding: window.sheetBottom
     }
 
     // Приветствие при первом запуске — поверх всего, пока не пройдено.

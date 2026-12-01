@@ -31,8 +31,7 @@ Drawer {
         anchors.fill: parent
         anchors.leftMargin: 24
         anchors.rightMargin: 24
-        anchors.topMargin: sheet.topPadding
-        spacing: 0
+        spacing: 0 // сверху и снизу — padding шторки (отступы SafeArea из Main.qml)
 
         RowLayout {
             Layout.fillWidth: true

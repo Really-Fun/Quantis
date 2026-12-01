@@ -195,7 +195,7 @@ Item {
                                 Text {
                                     text: ({ artist: "ИСПОЛНИТЕЛЬ", album: "АЛЬБОМ", playlist: "ПЛЕЙЛИСТ",
                                              track: "ТРЕК" })[bestCard.best.type] || ""
-                                    color: theme.accent
+                                    color: theme.accentInk
                                     font.family: theme.ui
                                     font.pixelSize: 11
                                     font.weight: Font.Bold

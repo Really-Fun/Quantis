@@ -269,9 +269,15 @@ Flickable {
                 font.pixelSize: 18
                 font.weight: Font.DemiBold
             }
+            // Высота плитки — по метрикам шрифта, а не числом: при крупном
+            // системном шрифте строка исполнителя обрезалась снизу.
+            FontMetrics { id: tileTitleFont; font.family: theme.ui; font.pixelSize: 14; font.weight: Font.DemiBold }
+            FontMetrics { id: tileArtistFont; font.family: theme.ui; font.pixelSize: 12 }
             ListView {
+                id: recentList
+                readonly property real tileHeight: 140 + 8 + tileTitleFont.lineSpacing + 8 + tileArtistFont.lineSpacing + 4
                 Layout.fillWidth: true
-                Layout.preferredHeight: 196
+                Layout.preferredHeight: tileHeight
                 orientation: ListView.Horizontal
                 spacing: 12
                 leftMargin: theme.gutter
@@ -286,8 +292,9 @@ Flickable {
                     required property string artist
                     required property string cover
                     width: 140
-                    height: 196
+                    height: recentList.tileHeight
                     padding: 0
+                    verticalPadding: 0 // у Material своё 8, оно перекрывает padding
                     Accessible.name: title + ", " + artist
                     onClicked: app.playHistory(index)
                     background: Item {}
