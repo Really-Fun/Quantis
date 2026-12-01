@@ -104,7 +104,7 @@ Drawer {
                 rightPadding: theme.gutter
                 text: modelData.text || "♪"
                 wrapMode: Text.WordWrap
-                color: now ? app.accent : (app.lyricsSynced && index < sheet.currentLine ? theme.textDim : theme.text)
+                color: now ? theme.accentInk : (app.lyricsSynced && index < sheet.currentLine ? theme.textDim : theme.text)
                 opacity: !app.lyricsSynced || now ? 1 : 0.6
                 font.family: theme.ui
                 font.pixelSize: app.lyricsSynced ? 22 : 17
