@@ -12,6 +12,7 @@ from quantis.database.sync_history import (
     ListeningRhythm,
     ListeningSummary,
 )
+from quantis.database.year_review import YearReview
 from quantis.models import Track
 from quantis.models.playlist import RecommendationPlaylist
 from quantis.services.track_history import TrackHistoryService
@@ -35,6 +36,17 @@ class StatsSnapshot:
     least: tuple[Track, ...]
     artists: tuple[ArtistRow, ...] = ()
     rhythm: ListeningRhythm = field(default_factory=ListeningRhythm)
+    year: YearReviewData | None = None
+
+
+@dataclass(frozen=True)
+class YearReviewData:
+    """Итоги года + готовые Track для обложек и воспроизведения."""
+
+    review: YearReview
+    top_tracks: tuple[Track, ...]
+    artist_covers: tuple[Track | None, ...]
+    first_track: Track | None = None
 
 
 class StatsViewModel(BaseViewModel):
@@ -81,11 +93,12 @@ class StatsViewModel(BaseViewModel):
         if bridge is None:
             return
         summary = await self._history.get_listening_summary()
-        most, least, artists, rhythm = await asyncio.gather(
+        most, least, artists, rhythm, year = await asyncio.gather(
             self._history.get_ranked_tracks(_LIST_LIMIT, descending=True),
             self._history.get_ranked_tracks(_LIST_LIMIT, descending=False),
             self._history.get_top_artists(_LIST_LIMIT),
             self._history.get_listening_rhythm(),
+            self._load_year(),
         )
         artist_rows = tuple(
             ArtistRow(stat=stat, cover=_artist_cover(stat)) for stat in artists
@@ -96,6 +109,7 @@ class StatsViewModel(BaseViewModel):
             least=tuple(least),
             artists=artist_rows,
             rhythm=rhythm,
+            year=year,
         )
 
         def apply() -> None:
@@ -106,6 +120,9 @@ class StatsViewModel(BaseViewModel):
 
         bridge.invoke_main(apply)
         covers = list(most) + [r.cover for r in artist_rows if r.cover is not None]
+        if year is not None:
+            covers += list(year.top_tracks)
+            covers += [t for t in year.artist_covers if t is not None]
         if covers:
             from quantis.ui.cover_prefetch import schedule_cover_prefetch
 
@@ -116,6 +133,39 @@ class StatsViewModel(BaseViewModel):
                 on_done=lambda: self.stats_changed.emit(),
                 limit=len(covers),
             )
+
+    async def _load_year(self) -> YearReviewData | None:
+        review = await self._history.get_year_review()
+        if review.is_empty:
+            return None
+        # Обложки артистов — их самые слушаемые треки года.
+        entries = [t.as_entry() for t in review.top_tracks]
+        entries += [a.top_track.as_entry() for a in review.top_artists]
+        if review.first_track is not None:
+            entries.append(review.first_track.as_entry())
+        built = await self._history.build_tracks(entries)
+        n_top, n_art = len(review.top_tracks), len(review.top_artists)
+        if len(built) != len(entries):
+            return YearReviewData(review, (), (None,) * n_art)
+        return YearReviewData(
+            review=review,
+            top_tracks=tuple(built[:n_top]),
+            artist_covers=tuple(built[n_top : n_top + n_art]),
+            first_track=built[n_top + n_art] if review.first_track else None,
+        )
+
+    async def play_year_top(self, index: int = 0) -> None:
+        year = self._snapshot.year
+        if year is None or not year.top_tracks:
+            return
+        tracks = list(year.top_tracks)
+        index = max(0, min(index, len(tracks) - 1))
+        playlist = RecommendationPlaylist(
+            name=f"Топ {year.review.year} года", tracks=tracks
+        )
+        playlist.set_current_track(index)
+        self._playback.playlist_manager.set_playlist(playlist)
+        await self._playback.play_track(tracks[index])
 
     async def play_most_at(self, index: int) -> None:
         await self._play_from_model(self._most_model, index, "Топ прослушиваний")

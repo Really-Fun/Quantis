@@ -247,6 +247,7 @@ class QuantisMainWindow(QMainWindow):
         self._library_page = None
         self._search_page: SearchPage | None = None
         self._stats_page: StatsPage | None = None
+        self._year_review = None
         self._plugins_page: PluginsPage | None = None
         self._member_page: MemberPage | None = None
         self._settings_page: SettingsPage | None = None
@@ -679,7 +680,9 @@ class QuantisMainWindow(QMainWindow):
         captions = self._ui_prefs.youtube_captions_enabled
 
         async def run() -> None:
-            lyrics = await self._lyrics_service.fetch(track, language or "", youtube_captions=captions)
+            lyrics = await self._lyrics_service.fetch(
+                track, language or "", youtube_captions=captions
+            )
 
             def apply() -> None:
                 if request != self._lyrics_request:
@@ -735,8 +738,22 @@ class QuantisMainWindow(QMainWindow):
         if self._stats_page is None:
             self._stats_page = StatsPage(self._stats_vm, self._bridge)
             self._stats_page.set_accent(self._accent)
+            self._stats_page.year_review_requested.connect(self._open_year_review)
             self._replace_stack_page(self.PAGE_STATS, self._stats_page)
         return self._stats_page
+
+    def _open_year_review(self) -> None:
+        year = self._stats_vm.snapshot.year
+        if year is None:
+            return
+        if self._year_review is None:
+            from quantis.ui.views.year_review import YearReviewOverlay
+
+            self._year_review = YearReviewOverlay(self._shell)
+            self._year_review.play_requested.connect(
+                lambda index: self._bridge.schedule(self._stats_vm.play_year_top(index))
+            )
+        self._year_review.open(year)
 
     def _ensure_plugins_page(self) -> PluginsPage:
         if self._plugins_page is None:

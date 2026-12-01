@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPaintEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -118,6 +118,8 @@ class _ArtistMetric(_MetricCard):
 
 
 class StatsPage(QWidget):
+    year_review_requested = Signal()
+
     def __init__(
         self,
         view_model: StatsViewModel,
@@ -159,6 +161,13 @@ class StatsPage(QWidget):
         self._subtitle.setWordWrap(True)
         hero_layout.addWidget(self._subtitle)
         root.addWidget(hero)
+
+        from quantis.ui.views.year_review import YearReviewBanner
+
+        self._year_banner = YearReviewBanner()
+        self._year_banner.hide()
+        self._year_banner.clicked.connect(self.year_review_requested.emit)
+        root.addWidget(self._year_banner)
 
         metrics = QWidget()
         metrics.setObjectName("statsMetrics")
@@ -284,6 +293,7 @@ class StatsPage(QWidget):
     def _rebuild(self) -> None:
         snap = self._vm.snapshot
         summary = snap.summary
+        self._year_banner.set_review(snap.year.review if snap.year else None)
         self._listens.set_value(str(summary.total_listens))
         self._tracks.set_value(str(summary.unique_tracks))
         self._time.set_value(_format_span(summary.listened_ms))

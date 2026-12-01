@@ -11,6 +11,7 @@ from quantis.database.sync_history import (
     ListeningRhythm,
     ListeningSummary,
 )
+from quantis.database.year_review import YearReview, fetch_year_review, review_year
 from quantis.models import RecentlyPlayedPlaylist, Track
 from quantis.providers import TrackManager
 from quantis.services.mixes import MixPlaylist, build_mixes, plan_mixes
@@ -147,6 +148,21 @@ class TrackHistoryService:
 
     async def get_listening_rhythm(self) -> ListeningRhythm:
         return await asyncio.to_thread(sync_history.fetch_listening_rhythm)
+
+    async def get_year_review(self, year: int | None = None) -> YearReview:
+        if year is None:
+            year = await asyncio.to_thread(review_year)
+        return await asyncio.to_thread(fetch_year_review, year)
+
+    async def build_tracks(self, entries: list[dict]) -> list[Track]:
+        if not entries:
+            return []
+        return await asyncio.to_thread(
+            build_tracks_from_entries,
+            entries,
+            self._track_manager,
+            include_listen_count=True,
+        )
 
     async def get_mixes(self, liked: list[Track]) -> list[MixPlaylist]:
         """Миксы из истории: «На повторе», по артистам, «Забытое»."""
