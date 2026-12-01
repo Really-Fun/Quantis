@@ -77,6 +77,19 @@ mkdir -p "$BUILD_CACHE"
 rm -rf "$HERE/.buildozer"
 ln -sfn "$BUILD_CACHE" "$HERE/.buildozer"
 
+# Python для компьютера (hostpython3) p4a собирает с системным OpenSSL, а в
+# OpenSSL 4 нет TLSv1_method: _ssl не собирался («undefined symbol»), сборка
+# с нуля падала. Есть OpenSSL 3 рядом (Arch: пакет openssl-3) — берём его.
+HOST_SSL_MAJOR="$(openssl version 2>/dev/null | awk '{print $2}' | cut -d. -f1)"
+if [[ "${HOST_SSL_MAJOR:-0}" -ge 4 ]]; then
+    if [[ -f /usr/lib/openssl-3/pkgconfig/openssl.pc ]]; then
+        export PKG_CONFIG_PATH="/usr/lib/openssl-3/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    else
+        echo "OpenSSL $HOST_SSL_MAJOR: hostpython3 не соберётся, нужен OpenSSL 3 (Arch: pacman -S openssl-3)" >&2
+        exit 1
+    fi
+fi
+
 # Список библиотек инструмент кэширует в spec: пусть считает заново.
 rm -f "$HERE/pysidedeploy.spec" "$HERE/buildozer.spec"
 
@@ -102,10 +115,12 @@ fi
 echo "$STAMP" > "$BUILD_CACHE/.quantis-stamp"
 ls -la "$APK"
 
-# С релизным ключом (QUANTIS_KEYSTORE…, см. sign_apk.sh) — ещё и APK для
-# людей: Quantis-Android-<версия>-<abi>.apk, ставится поверх прошлых.
+# С релизным ключом (QUANTIS_KEYSTORE…, см. sign_apk.sh) сборка release
+# (deploy_android.py): APK без подписи, подписываем — Quantis-Android-
+# <версия>-<abi>.apk для людей, ставится поверх прошлых.
 if [[ -n "${QUANTIS_KEYSTORE:-}" ]]; then
-    NAME="$(basename "$APK" -debug.apk)"   # QuantisMobile-0.4.9-arm64-v8a
+    NAME="$(basename "$APK" .apk)"
+    NAME="${NAME%-release-unsigned}"; NAME="${NAME%-release}"; NAME="${NAME%-debug}"
     RELEASE="$HERE/Quantis-Android-${NAME#QuantisMobile-}.apk"
     "$HERE/sign_apk.sh" "$APK" "$RELEASE"
     ls -la "$RELEASE"

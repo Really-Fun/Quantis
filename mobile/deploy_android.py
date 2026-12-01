@@ -52,9 +52,18 @@ def _version() -> tuple[str, str]:
 
 VERSION, VERSION_CODE = _version()
 
+# С релизным ключом (QUANTIS_KEYSTORE, см. sign_apk.sh) — release-сборка:
+# APK без android:debuggable (иначе через adb читаются данные приложения,
+# в том числе токен Яндекса). Без ключа — debug, как раньше: на своём
+# телефоне в такой можно подменять файлы через run-as.
+RELEASE = bool(os.environ.get("QUANTIS_KEYSTORE"))
+
 EXTRA = {
     "version": VERSION,
     "android.numeric_version": VERSION_CODE,
+    # Release у buildozer по умолчанию — .aab для Google Play; нам нужен APK,
+    # неподписанный: подпишет sign_apk.sh.
+    "android.release_artifact": "apk",
     # Метаданные активности: Qt читает background_running оттуда
     # (QtLoader.getMetaData → ComponentInfo.metaData), а android.meta_data
     # p4a кладёт в <application>. Файл вставляется в <activity> как есть,
@@ -153,6 +162,19 @@ def _update_config(self) -> None:
 
 
 buildozer.BuildozerConfig.update_config = _update_config
+
+# Режим инструмент берёт из своего spec (там всегда debug, а release значил
+# бы .aab): подменяем на входе в buildozer.
+_original_create_executable = buildozer.Buildozer.create_executable
+
+
+def _create_executable(mode: str) -> None:
+    mode = "release" if RELEASE else mode
+    print(f"[quantis] buildozer android {mode}")
+    _original_create_executable(mode)
+
+
+buildozer.Buildozer.create_executable = staticmethod(_create_executable)
 
 # Плагины форматов изображений: инструмент берёт плагины только из файлов
 # зависимостей Qt, а там их нет. Без них на телефоне «Error decoding» у
