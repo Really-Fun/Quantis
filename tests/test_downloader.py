@@ -270,6 +270,78 @@ async def test_soundcloud_failure_returns_none() -> None:
         assert await downloader.download_track(track) is None
 
 
+def _info(
+    codec: str, bitrate: int, *, preview: bool = False, saved: list | None = None
+):
+    """Вариант загрузки Яндекса: прямая ссылка не даётся — качает библиотека."""
+
+    async def download_async(path: str) -> None:
+        Path(path).write_bytes(b"x")  # noqa: ASYNC240
+        if saved is not None:
+            saved.append(bitrate)
+
+    return SimpleNamespace(
+        codec=codec,
+        bitrate_in_kbps=bitrate,
+        preview=preview,
+        get_direct_link_async=AsyncMock(side_effect=RuntimeError("no link")),
+        download_async=download_async,
+    )
+
+
+def test_pick_yandex_download_uses_what_is_available() -> None:
+    from quantis.services.async_downloader import pick_yandex_download
+
+    # Плюс, но у трека нет 320 — берём 192, а не падаем «Unavailable bitrate».
+    infos = [_info("aac", 256), _info("mp3", 192), _info("mp3", 128)]
+    assert pick_yandex_download(infos).bitrate_in_kbps == 192
+    infos.append(_info("mp3", 320))
+    assert pick_yandex_download(infos).bitrate_in_kbps == 320
+    # Только превью или только AAC — скачивать нечего.
+    assert pick_yandex_download([_info("mp3", 128, preview=True)]) is None
+    assert pick_yandex_download([_info("aac", 256)]) is None
+    assert pick_yandex_download([]) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("offered", "expected"),
+    [
+        ([("mp3", 192), ("mp3", 128)], 192),  # авторизован, но 320 нет
+        ([("mp3", 320), ("mp3", 192)], 320),
+        ([("mp3", 128, True)], None),  # без Плюса — только превью
+    ],
+)
+async def test_yandex_download_takes_available_bitrate(
+    tmp_path: Path, offered, expected
+) -> None:
+    downloader = AsyncYandexDownloader()
+    saved: list[int] = []
+    infos = [_info(c, b, preview=bool(rest), saved=saved) for c, b, *rest in offered]
+    album = SimpleNamespace(
+        title="Alb", year=2020, genre=None, track_position=None, artists=[]
+    )
+    ya = SimpleNamespace(
+        albums=[album], get_download_info_async=AsyncMock(return_value=infos)
+    )
+    downloader._client = SimpleNamespace(token="t", tracks=AsyncMock(return_value=[ya]))
+    downloader._client_ready = True
+    dest = tmp_path / "1_T_A.mp3"
+    track = Track(track_id=1, title="T", author="A", source="yandex")
+    with (
+        patch.object(PathProvider, "ensure_storage_dirs"),
+        patch.object(
+            downloader.path_provider, "get_track_path", return_value=str(dest)
+        ),
+    ):
+        result = await downloader.download_track(track)
+    if expected is None:
+        assert result is None and not dest.exists()  # превью за трек не выдаём
+    else:
+        assert result is not None and result.path == dest
+        assert saved == [expected]
+
+
 @pytest.mark.asyncio
 async def test_yandex_download_returns_path_and_meta(tmp_path: Path) -> None:
     downloader = AsyncYandexDownloader()
@@ -278,10 +350,10 @@ async def test_yandex_download_returns_path_and_meta(tmp_path: Path) -> None:
         title="Alb", year=2020, genre=None, track_position=None, artists=[]
     )
 
-    async def fake_dl(path, bitrate_in_kbps):
-        Path(path).write_bytes(b"x")  # noqa: ASYNC240
-
-    ya = SimpleNamespace(albums=[album], download_async=fake_dl)
+    ya = SimpleNamespace(
+        albums=[album],
+        get_download_info_async=AsyncMock(return_value=[_info("mp3", 320)]),
+    )
     client = SimpleNamespace(token="t", tracks=AsyncMock(return_value=[ya]))
     downloader._client, downloader._client_ready = client, True
     track = Track(track_id=1, title="T", author="A", source="yandex")

@@ -342,6 +342,34 @@ class AsyncDownloaderInterface(ABC):
     ) -> None: ...
 
 
+def pick_yandex_download(infos: list[Any]) -> Any | None:
+    """Полный mp3 с наибольшим битрейтом из доступных вариантов Яндекса.
+
+    Превью (~30 с) за трек не выдаём. AAC Яндекс отдаёт сырым потоком,
+    а библиотека ищет и подписывает только .mp3/.m4a — его не берём.
+    """
+    full_mp3 = [
+        item
+        for item in infos
+        if not getattr(item, "preview", False)
+        and str(getattr(item, "codec", "") or "").lower() == "mp3"
+    ]
+    if not full_mp3:
+        return None
+    return max(full_mp3, key=lambda item: int(getattr(item, "bitrate_in_kbps", 0) or 0))
+
+
+def _describe_infos(infos: list[Any]) -> str:
+    return (
+        ", ".join(
+            f"{getattr(i, 'codec', '?')} {getattr(i, 'bitrate_in_kbps', '?')}"
+            + (" превью" if getattr(i, "preview", False) else "")
+            for i in infos
+        )
+        or "вариантов нет"
+    )
+
+
 class AsyncYandexDownloader(AsyncDownloaderInterface):
     """Класс для асинхронного скачивания треков и обложек с яндекса"""
 
@@ -405,14 +433,33 @@ class AsyncYandexDownloader(AsyncDownloaderInterface):
             current_track = track_info[0]
             file_path = self.path_provider.get_track_path(track)
 
-            is_authorized = bool(getattr(self.client, "token", None))
-            # Полный битрейт — не preview
-            bitrate = 320 if is_authorized else 192
-            if not await self._download_with_progress(
-                track, current_track, file_path, bitrate
-            ):
+            # Битрейт — из того, что Яндекс реально отдаёт этому аккаунту и
+            # треку. Раньше просили ровно mp3 320 (с токеном) или 192, и если
+            # такого варианта не было, библиотека падала «Unavailable bitrate».
+            infos = list(await current_track.get_download_info_async() or [])
+            chosen = pick_yandex_download(infos)
+            if chosen is None:
+                if infos and all(getattr(i, "preview", False) for i in infos):
+                    logger.warning(
+                        "Яндекс отдаёт только 30-секундное превью «%s» — "
+                        "для скачивания нужна подписка Плюс",
+                        track.title,
+                    )
+                else:
+                    logger.warning(
+                        "Яндекс не отдаёт mp3 для «%s»: %s",
+                        track.title,
+                        _describe_infos(infos),
+                    )
+                return None
+            logger.info(
+                "Яндекс: скачиваем «%s» mp3 %s кбит/с",
+                track.title,
+                getattr(chosen, "bitrate_in_kbps", "?"),
+            )
+            if not await self._download_with_progress(track, chosen, file_path):
                 self._report_progress(track, None)
-                await current_track.download_async(file_path, bitrate_in_kbps=bitrate)
+                await chosen.download_async(file_path)
             return DownloadedAudio(
                 path=Path(file_path), meta=meta_from_yandex(track, current_track)
             )
@@ -420,17 +467,12 @@ class AsyncYandexDownloader(AsyncDownloaderInterface):
             logger.exception("Не удалось скачать трек с Яндекс.Музыки: %s", track)
             return None
 
-    async def _download_with_progress(
-        self, track: Track, yandex_track, file_path: str, bitrate: int
-    ) -> bool:
+    async def _download_with_progress(self, track: Track, info, file_path: str) -> bool:
         """Файл по прямой ссылке кусками — с прогрессом. False — не вышло
         (тогда качаем библиотекой целиком, без процентов)."""
         dest = Path(file_path)
         part = dest.with_name(dest.name + ".part")
         try:
-            info = await yandex_track.get_specific_download_info_async("mp3", bitrate)
-            if info is None:
-                return False
             link = await info.get_direct_link_async()
             proxy = getattr(getattr(self.client, "request", None), "proxy_url", None)
             timeout = aiohttp.ClientTimeout(total=None, sock_read=60)
