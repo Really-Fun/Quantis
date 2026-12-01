@@ -465,7 +465,8 @@ class QuantisMainWindow(QMainWindow):
             app is not None
             and app.applicationState() != Qt.ApplicationState.ApplicationActive
         )
-        self._eco.set_window_background(inactive or self.isMinimized())
+        hidden = self.isMinimized() or not self.isVisible()
+        self._eco.set_window_background(inactive or hidden)
 
     def _apply_eco(self, active: bool) -> None:
         self._shell.set_eco(active)
@@ -1310,28 +1311,35 @@ class QuantisMainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _open_mini_player(self) -> None:
-        """Главное окно сворачивается, поверх остаётся мини-плеер."""
+        """Главное окно прячется, поверх остаётся мини-плеер.
+
+        Окно именно скрываем, а не сворачиваем (#29): вернуть свёрнутое
+        окно получалось не везде. На Wayland приложение не знает, что окно
+        свёрнуто, и не может развернуть его само; Hyprland сворачивание
+        игнорирует. hide()/show() работают одинаково на всех платформах.
+        """
         if self._mini_player is None:
-            # без родителя: окно-потомок свернулось бы вместе с главным
+            # без родителя: окно-потомок пряталось бы вместе с главным
             self._mini_player = MiniPlayer(self._player_vm, self._bundle.music.provider)
             self._mini_player.restore_requested.connect(self._close_mini_player)
         self._mini_from_maximized = self.isMaximized()
         self._mini_player.sync()
         self._mini_player.show()
         self._mini_player.raise_()
-        self.showMinimized()
+        self.hide()
+        self._refresh_eco_state()
 
     def _close_mini_player(self) -> None:
         """Обратно в главное окно."""
         if self._mini_player is not None:
             self._mini_player.hide()
-        if self.isMinimized():
-            if self._mini_from_maximized:
-                self.showMaximized()
-            else:
-                self.showNormal()
+        if self._mini_from_maximized:
+            self.showMaximized()
+        else:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
+        self._refresh_eco_state()
 
     def _toggle_maximize(self) -> None:
         if self.isMaximized():

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QWidget
 
 from quantis.models.track import Track
 from quantis.ui.views.widgets import mini_player
@@ -142,3 +145,73 @@ def test_mini_player_is_off_until_enabled_in_settings(qapp) -> None:
         assert heard == [True]
     finally:
         prefs.set_mini_player_enabled(False)
+
+
+class _Window(QWidget):
+    """Главное окно в миниатюре: настоящие методы мини-плеера QuantisMainWindow."""
+
+    def __init__(self) -> None:
+        from types import SimpleNamespace
+
+        super().__init__()
+        self._mini_player = None
+        self._mini_from_maximized = False
+        self._player_vm = _FakeVm()
+        self._bundle = SimpleNamespace(music=SimpleNamespace(provider=_Paths()))
+        self.eco_checks = 0
+
+    def _refresh_eco_state(self) -> None:
+        self.eco_checks += 1
+
+    from quantis.ui.main_window import QuantisMainWindow as _Main
+
+    _open_mini_player = _Main._open_mini_player
+    _close_mini_player = _Main._close_mini_player
+    del _Main
+
+
+@pytest.mark.parametrize("how", ["button", "escape", "system_close"])
+def test_main_window_comes_back_when_mini_player_closes(qapp, how) -> None:
+    """#29: после мини-плеера главное окно пропадало и не возвращалось."""
+    window = _Window()
+    window.show()
+    quit_heard: list[bool] = []
+    qapp.lastWindowClosed.connect(lambda: quit_heard.append(True))
+    try:
+        window._open_mini_player()
+        mini = window._mini_player
+        assert mini is not None and mini.isVisible()
+        # Скрыто, а не свёрнуто: свёрнутое окно Wayland/Hyprland не возвращали.
+        assert window.isHidden()
+
+        if how == "button":
+            mini._restore.click()
+        elif how == "escape":
+            QTest.keyClick(mini, Qt.Key.Key_Escape)
+        else:
+            mini.close()  # крестик на панели задач / Alt+F4
+
+        assert window.isVisible() and not window.isMinimized()
+        assert mini.isHidden()
+        assert quit_heard == []  # программа не решила, что окон не осталось
+        assert window.eco_checks == 2
+    finally:
+        qapp.lastWindowClosed.disconnect()
+        if window._mini_player is not None:
+            window._mini_player.restore_requested.disconnect()
+            window._mini_player.close()
+        window.close()
+
+
+def test_main_window_returns_maximized(qapp) -> None:
+    window = _Window()
+    window.showMaximized()
+    try:
+        window._open_mini_player()
+        window._mini_player._restore.click()
+        assert window.isVisible()
+        assert window.windowState() & Qt.WindowState.WindowMaximized
+    finally:
+        window._mini_player.restore_requested.disconnect()
+        window._mini_player.close()
+        window.close()
