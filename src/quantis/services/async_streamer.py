@@ -177,6 +177,11 @@ class AsyncStreamer(AsyncStreamerInterface):
 
     async def open_playback(self, track: Track) -> str | None:
         """Qt играет HTTP-потоки через localhost-прокси."""
+        # Трек уже в кэше прокси (восстановление после обрыва): новая ссылка
+        # не нужна — без сети её и не получить, а играть можно из файла.
+        cached = self._http_proxy.cached_url(track)
+        if cached is not None:
+            return cached
         url = await self.get_stream_url(track)
         if not url:
             return None
@@ -343,6 +348,10 @@ class AsyncStreamer(AsyncStreamerInterface):
         while len(self._video_ids) > 256:
             self._video_ids.popitem(last=False)
         return video_id
+
+    def waiting_for_network(self, track: Track) -> bool:
+        """Трек стоит, потому что нет сети, а кэш ждёт её, чтобы докачать."""
+        return self._http_proxy.waiting_for_network(track)
 
     def invalidate(self, track: Track) -> None:
         key = f"{track.source}:{track.track_id}"

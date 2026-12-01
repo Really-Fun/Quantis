@@ -3,7 +3,11 @@
 Qt FFmpeg на прямом Yandex HTTP заполняет ~1.4 МБ, перестаёт читать,
 CDN рвёт idle-сокет (~35 с), Qt зависает на 5–10 с. VLC сам делает
 Range-reconnect. Здесь Qt ходит на 127.0.0.1 (сокет не умирает), а к
-CDN переподключается прокси. Файл на диск не пишется.
+CDN переподключается прокси.
+
+Играющий аудиотрек прокси ещё и докачивает целиком во временный файл
+(``listen_cache``) и отдаёт Qt из него: при обрыве связи трек доигрывает,
+а не переключается с ошибкой (#28). Видео-фон идёт напрямую, без файла.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from aiohttp import ClientSession, ClientTimeout, web
 from aiohttp.client_exceptions import ClientConnectionError, ClientPayloadError
 
 from quantis.models import Track
+from quantis.services.listen_cache import TrackDownload, clear_stale_files
 from quantis.services.net_proxy import aiohttp_connector, is_youtube_url, youtube_proxy
 
 logger = logging.getLogger(__name__)
@@ -40,6 +45,10 @@ _CONNECT_TIMEOUT = ClientTimeout(total=15, sock_connect=10)
 # — меньше битрейта видео 720p/1080p, и фон встаёт. Те же байты кусками с
 # явным концом идут на 5+ МБ/с (так качает и yt-dlp).
 _GOOGLEVIDEO_CHUNK_BYTES = 4 * 1024 * 1024
+# Столько ждём заголовков от загрузки в кэш, потом идём на CDN сами.
+_CACHE_META_WAIT_SEC = 15.0
+# Перемотка дальше скачанного на столько — сразу с CDN, не ждём загрузку.
+_CACHE_FAR_SEEK_BYTES = 2 * 1024 * 1024
 
 UrlRefresher = Callable[[], Awaitable[str | None]]
 
@@ -78,10 +87,14 @@ def _route_key(track: Track) -> str:
 
 
 class LocalHttpStreamProxy:
-    """aiohttp на 127.0.0.1; Range к CDN, без записи файла."""
+    """aiohttp на 127.0.0.1; Range к CDN, играющий трек — через файл-кэш."""
 
     def __init__(
-        self, url_fetcher: StreamUrlFetcher, *, shutdown_timeout: float = 60.0
+        self,
+        url_fetcher: StreamUrlFetcher,
+        *,
+        shutdown_timeout: float = 60.0,
+        listen_cache: bool = True,
     ) -> None:
         self._url_fetcher = url_fetcher
         self._shutdown_timeout = shutdown_timeout
@@ -97,6 +110,10 @@ class LocalHttpStreamProxy:
         # по таймеру её не обновляем, только после 403/410.
         self._refreshers: dict[str, UrlRefresher] = {}
         self._video_mounts = 0
+        self._listen_cache = listen_cache
+        self._downloads: dict[str, TrackDownload] = {}
+        if listen_cache:
+            clear_stale_files()
 
     @property
     def port(self) -> int:
@@ -122,7 +139,43 @@ class LocalHttpStreamProxy:
         key = _route_key(track)
         self._tracks[key] = track
         self._urls[key] = (url, time.monotonic())
+        if self._listen_cache:
+            await self._start_download(key, track)
         return self.local_url(track)
+
+    def cached_url(self, track: Track) -> str | None:
+        """Адрес трека, который ещё можно играть из кэша — без новой ссылки."""
+        download = self._downloads.get(_route_key(track))
+        if self._port and download is not None and download.alive:
+            return self.local_url(track)
+        return None
+
+    def waiting_for_network(self, track: Track) -> bool:
+        """Кэш трека не докачан и ждёт связь: плеер стоит из-за сети."""
+        download = self._downloads.get(_route_key(track))
+        return download is not None and download.waiting_for_network
+
+    async def _start_download(self, key: str, track: Track) -> None:
+        current = self._downloads.get(key)
+        if current is not None and current.alive:
+            return  # восстановление того же трека — кэш уже качается
+        # Слушают другой трек — прошлый файл больше не нужен.
+        for old_key in list(self._downloads):
+            await self._downloads.pop(old_key).close()
+
+        async def url_source(force: bool) -> str | None:
+            if self._tracks.get(key) is not track:
+                return None
+            return await self._upstream_url(key, track, force=force)
+
+        def chunk_for(url: str) -> int | None:
+            return _GOOGLEVIDEO_CHUNK_BYTES if _chunked_upstream(url) else None
+
+        download = TrackDownload(
+            key, url_source, self._ensure_client, chunk_for=chunk_for
+        )
+        self._downloads[key] = download
+        download.start()
 
     async def mount_video(self, track: Track, url: str, refresh: UrlRefresher) -> str:
         """Видео-фон через прокси: googlevideo отдаёт его кусками, без урезания."""
@@ -146,6 +199,9 @@ class LocalHttpStreamProxy:
         self._urls.pop(_route_key(track), None)
 
     async def close(self) -> None:
+        for download in self._downloads.values():
+            await download.close()
+        self._downloads.clear()
         if self._client is not None:
             await self._client.close()
             self._client = None
@@ -204,6 +260,15 @@ class LocalHttpStreamProxy:
             raise web.HTTPNotFound()
 
         start, end = _parse_range(request.headers.get("Range"))
+        download = self._downloads.get(key)
+        if download is not None and await self._cache_serves(download, start):
+            if request.method == "HEAD":
+                status, out = _range_headers(
+                    start, end, download.total, download.content_type
+                )
+                return web.Response(status=status, headers=out)
+            return await self._stream_cached(request, download, start, end)
+
         url = await self._upstream_url(key, track)
         if not url:
             raise web.HTTPBadGateway(text="no upstream url")
@@ -356,6 +421,59 @@ class LocalHttpStreamProxy:
         return response
 
     @staticmethod
+    async def _cache_serves(download: TrackDownload, start: int) -> bool:
+        """Отдать запрос из файла, а не с CDN."""
+        if not download.alive or not await download.wait_meta(_CACHE_META_WAIT_SEC):
+            return False
+        if download.failed:  # пока ждали заголовки, CDN отказал
+            return start < download.done
+        if download.total is not None and start >= download.total:
+            return False
+        # Далёкая перемотка: загрузка идёт по порядку и туда доберётся не
+        # скоро. Этот запрос — напрямую с CDN, кэш качается дальше сам.
+        return start <= download.done + _CACHE_FAR_SEEK_BYTES or download.finished
+
+    async def _stream_cached(
+        self,
+        request: web.Request,
+        download: TrackDownload,
+        start: int,
+        end: int | None,
+    ) -> web.StreamResponse:
+        status, out = _range_headers(start, end, download.total, download.content_type)
+        response = web.StreamResponse(status=status, headers=out)
+        await response.prepare(request)
+        offset = start
+        limit = end + 1 if end is not None else download.total
+        if download.total is not None and limit is not None:
+            limit = min(limit, download.total)
+        download.note_read(offset)
+        try:
+            while limit is None or offset < limit:
+                if request.transport is None or request.transport.is_closing():
+                    return response
+                if offset < download.done:
+                    size = _CHUNK_BYTES
+                    if limit is not None:
+                        size = min(size, limit - offset)
+                    data = download.read(offset, size)
+                    if not data:
+                        break
+                    await response.write(data)
+                    offset += len(data)
+                    download.note_read(offset)
+                    continue
+                if download.finished or download.failed:
+                    break
+                # Байты ещё не скачаны (или нет сети): держим сокет открытым —
+                # Qt подождёт, а не получит конец файла посреди трека.
+                await download.wait_change(1.0)
+            await response.write_eof()
+        except (ConnectionResetError, ClientConnectionError):
+            logger.debug("HTTP proxy: плеер закрыл поток @%s", offset)
+        return response
+
+    @staticmethod
     def _headers_from_upstream(
         upstream: object, start: int, end: int | None
     ) -> tuple[int, dict[str, str], int | None]:
@@ -383,3 +501,24 @@ class LocalHttpStreamProxy:
         if last is not None:
             out["Content-Length"] = str(last - start + 1)
         return http_status, out, total
+
+
+def _range_headers(
+    start: int, end: int | None, total: int | None, content_type: str
+) -> tuple[int, dict[str, str]]:
+    """Заголовки ответа на Range-запрос, когда длина файла уже известна."""
+    last = end
+    if total is not None:
+        last = total - 1 if end is None else min(end, total - 1)
+    out = {
+        "Accept-Ranges": "bytes",
+        "Content-Type": content_type,
+        "Cache-Control": "no-store",
+    }
+    status = 200
+    if (start > 0 or end is not None) and total is not None and last is not None:
+        status = 206
+        out["Content-Range"] = f"bytes {start}-{last}/{total}"
+    if last is not None:
+        out["Content-Length"] = str(last - start + 1)
+    return status, out

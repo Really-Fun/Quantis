@@ -61,6 +61,7 @@ class PlaybackController:
         self._stream_retry_pending = False
         self._stall_recoveries = 0
         self._stall_track_key: str | None = None
+        self._offline_notified = False
         self._failovers = 0
         self._play_seq = 0
         self._seek_seq = 0
@@ -162,6 +163,16 @@ class PlaybackController:
             if track.downloaded and path.is_file():  # noqa: ASYNC240
                 return
 
+        if self._waiting_for_network(track):
+            # Нет связи, а трек в кэше докачается сам, как только она вернётся:
+            # не переоткрываем поток и не переключаем трек с ошибкой (#28).
+            if not self._offline_notified:
+                self._offline_notified = True
+                logger.info("Нет сети — «%s» ждёт связь", track.title)
+                self._notify_error("Нет связи — трек продолжится, когда сеть вернётся")
+            return
+        self._offline_notified = False
+
         track_key = f"{track.source}:{track.track_id}"
         if self._stall_track_key != track_key:
             self._stall_track_key = track_key
@@ -214,6 +225,10 @@ class PlaybackController:
             logger.exception("Не удалось восстановить поток")
         finally:
             self._stream_retry_pending = False
+
+    def _waiting_for_network(self, track: Track) -> bool:
+        check = getattr(self.music.streamer, "waiting_for_network", None)
+        return callable(check) and check(track) is True
 
     async def _failover_to_next(self) -> None:
         """Трек не поднимается — не молчим, а переходим дальше по очереди."""
