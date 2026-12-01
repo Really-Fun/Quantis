@@ -21,7 +21,7 @@ class _Account(QObject):
         self.username = ""
         self.token = ""
         self.token_persisted = True
-        self.server_url = "https://212-87-190-34.nip.io"
+        self.server_url = "https://quantis-player.ru"
         self.error: Exception | None = None
         self.logins: list[tuple[str, str]] = []
 

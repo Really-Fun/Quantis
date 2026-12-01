@@ -120,7 +120,7 @@ WebSocket по токену.
 
 ### Аккаунт Quantis
 - Сервис аккаунта (например `quantis/services/quantis_account.py`): адрес
-  сервера (по умолчанию `https://212-87-190-34.nip.io`, тот же, что сейчас у
+  сервера (по умолчанию `https://quantis-player.ru`, тот же, что сейчас у
   Together), `login(username, password)`, `logout()`, `username`, `token`,
   `is_logged_in`, сигнал «аккаунт изменился». Токен — в keyring (как токен
   Яндекса в `config/credentials.py`), имя — в QSettings. При старте токен

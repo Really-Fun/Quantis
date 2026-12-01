@@ -18,7 +18,9 @@ from quantis.config import credentials
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SERVER = "https://212-87-190-34.nip.io"
+DEFAULT_SERVER = "https://quantis-player.ru"
+# Старые адреса по умолчанию: у кого они сохранены, переезжают на DEFAULT_SERVER.
+_LEGACY_SERVERS = {"https://212-87-190-34.nip.io"}
 REQUEST_TIMEOUT_S = 15
 
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}  # сайт разработчика — можно http
@@ -44,8 +46,10 @@ class QuantisAccount(QObject):
 
     @property
     def server_url(self) -> str:
-        value = str(self._settings.value(_KEY_SERVER, "") or "").strip()
-        return value.rstrip("/") or DEFAULT_SERVER
+        value = str(self._settings.value(_KEY_SERVER, "") or "").strip().rstrip("/")
+        if not value or value in _LEGACY_SERVERS:
+            return DEFAULT_SERVER
+        return value
 
     def set_server_url(self, url: str) -> None:
         self._settings.setValue(_KEY_SERVER, url.strip().rstrip("/"))

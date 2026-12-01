@@ -214,11 +214,18 @@ def test_default_server(vault, settings) -> None:
     assert (
         account.server_url
         == quantis_account.DEFAULT_SERVER
-        == "https://212-87-190-34.nip.io"
+        == "https://quantis-player.ru"
     )
     account.set_server_url("https://example.org/ ")
     assert account.server_url == "https://example.org"
     assert QuantisAccount(settings=settings).server_url == "https://example.org"
+
+
+def test_legacy_server_migrates_to_default(vault, settings) -> None:
+    settings.setValue("account/server", "https://212-87-190-34.nip.io/")
+    assert (
+        QuantisAccount(settings=settings).server_url == quantis_account.DEFAULT_SERVER
+    )
 
 
 def test_plugin_host_exposes_account_and_opens_accounts(vault, settings) -> None:

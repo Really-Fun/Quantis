@@ -17,7 +17,7 @@
 - Тесты сайта: `cd ~/projects/QuantisSite/quantis_site && DEBUG=1 ../.venv/bin/python manage.py test <app>`.
 - Тесты программы: `cd ~/projects/Quantis && uv run pytest -q <path>`; линт: `uv run ruff check src tests`.
 - Тесты Together: `uv run python -P -m pytest plugins_dir/together/tests -q`. `plugins_dir/` в `.gitignore` — Together не коммитится.
-- Адрес сервера по умолчанию: `https://212-87-190-34.nip.io`.
+- Адрес сервера по умолчанию: `https://quantis-player.ru`.
 - Формат id плагина: `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`; лимит zip — 32 МБ.
 - Заголовок авторизации: `Authorization: Token <key>`.
 - Пароль от сайта нигде не сохраняется; токен — только в keyring.
@@ -133,7 +133,7 @@
 - Test: `tests/test_quantis_account.py`
 
 **Interfaces:**
-- Produces: `class AccountError(Exception)`; `class QuantisAccount(QObject)`: `changed = Signal()`; `DEFAULT_SERVER = "https://212-87-190-34.nip.io"`; свойства `server_url: str`, `username: str`, `token: str`, `is_logged_in: bool`, `token_persisted: bool`; `set_server_url(url: str) -> None`; `async login(username: str, password: str) -> None` (бросает `AccountError` с текстом для пользователя); `async logout() -> None`; `async verify() -> bool`; `auth_headers() -> dict[str, str]`; `handle_unauthorized() -> None` (забыть токен, `changed`). Имя и адрес — QSettings `ReallyFun/Quantis`, ключи `account/username`, `account/server`. Таймаут запросов — 15 с.
+- Produces: `class AccountError(Exception)`; `class QuantisAccount(QObject)`: `changed = Signal()`; `DEFAULT_SERVER = "https://quantis-player.ru"`; свойства `server_url: str`, `username: str`, `token: str`, `is_logged_in: bool`, `token_persisted: bool`; `set_server_url(url: str) -> None`; `async login(username: str, password: str) -> None` (бросает `AccountError` с текстом для пользователя); `async logout() -> None`; `async verify() -> bool`; `auth_headers() -> dict[str, str]`; `handle_unauthorized() -> None` (забыть токен, `changed`). Имя и адрес — QSettings `ReallyFun/Quantis`, ключи `account/username`, `account/server`. Таймаут запросов — 15 с.
 - Produces: `PluginHost.account: QuantisAccount | None = None`; `PluginHost.open_accounts() -> None` → `event_bus.accounts_requested.emit()`; `EventBus.accounts_requested = Signal()`; `ApplicationBundle.account`.
 
 - [ ] **Step 1: Тесты** (aiohttp-сервер на `aiohttp.test_utils`/`TestServer` или подмена сессии; keyring — monkeypatch функций credentials):
