@@ -73,6 +73,9 @@ HOME_REFRESH_S = 1800
 COLLECTIONS_LIMIT = 40
 HISTORY_LIMIT = 30
 QUERIES_LIMIT = 8
+STREAM_RETRIES = 5  # повторов после обрыва сети, пока буфер прокси ждёт её
+STREAM_RETRY_MS = 2000
+EARLY_END_MS = 5000  # «конец» раньше длины трека на столько — это обрыв
 SEARCH_CACHE_S = 300  # повтор того же запроса за 5 минут — без сети
 SEARCH_CACHE_LIMIT = 30
 REPEAT_OFF, REPEAT_ALL, REPEAT_ONE = 0, 1, 2
@@ -413,7 +416,9 @@ class AppController(QObject):
         if self._source == YANDEX and not self._token:
             self._source = YOUTUBE
 
-        self._proxy = StreamProxy()
+        # Временный файл играющего трека — в кэше приложения (stream_proxy).
+        self._proxy = StreamProxy(art.cache_root())
+        self._stream_retries = 0  # повторы после обрыва сети, на трек
         self._controls = MediaControls()
         self._animations = self._controls.animations_enabled()
         self._motion = self._settings.value(MOTION_KEY, True, type=bool)
@@ -1651,6 +1656,7 @@ class AppController(QObject):
         self._current = row
         self._planned_next = None
         self._retried = None
+        self._stream_retries = 0
         self._wants_play = True
         self._loading = True
         self._player.stop()
@@ -1664,6 +1670,7 @@ class AppController(QObject):
         self._load_palette(result)
         local = self._offline.path(result)
         if local is not None:  # скачан — играем файл, сеть не нужна
+            self._proxy.stop_buffering()
             QTimer.singleShot(
                 0, lambda r=row: self._on_resolved(r, QUrl.fromLocalFile(str(local)).toString())
             )
@@ -1728,8 +1735,34 @@ class AppController(QObject):
         )
 
     def _on_player_error(self, _error: object, text: str) -> None:
-        """Ссылка из кэша могла протухнуть: один раз берём свежую и играем."""
+        """Ссылка из кэша могла протухнуть: один раз берём свежую и играем.
+
+        Поток через прокси, а его буфер жив — это обрыв сети: прокси сам
+        докачает трек, когда она вернётся. Не переключаемся и не берём
+        ссылку заново, а через паузу просим тот же адрес с той же позиции."""
         track = self._track()
+        url = self._player.source().toString()
+        if (
+            track is not None
+            and self._wants_play
+            and self._proxy.is_proxied(url)
+            and self._proxy.buffering(url)
+            and self._stream_retries < STREAM_RETRIES
+        ):
+            self._stream_retries += 1
+            self._wait_for_network(url)
+            return
+        if (
+            track is not None
+            and self._wants_play
+            and self._proxy.is_proxied(url)
+            and "/d/" in url
+            and not self._proxy.buffering(url)
+        ):
+            # Прямой файл не пошёл через прокси (сервер без Range?) — играем
+            # ссылку напрямую, как до буфера: без него, но со звуком.
+            self._play_direct(track, text)
+            return
         if (
             track is None
             or not self._wants_play
@@ -1764,6 +1797,42 @@ class AppController(QObject):
             done,
             failed,
         )
+
+    def _play_direct(self, track: Result, text: str) -> None:
+        row, position = self._current, self._player.position()
+        self._retried = track  # прямая ссылка уже свежая: второй раз не берём
+
+        def done(url: str) -> None:
+            if row != self._current:
+                return
+            self._player.setSource(QUrl(url))
+            if position > 0:
+                self._player.setPosition(position)
+            self._player.play()
+
+        def failed(_text: str) -> None:
+            if row == self._current:
+                self._on_resolve_failed(f"Ошибка плеера: {text}")
+
+        self._run(
+            lambda: sources.resolve(track, self._token, None, fresh=True), (), done, failed
+        )
+
+    def _wait_for_network(self, url: str) -> None:
+        row, position = self._current, self._player.position()
+        self._loading = True
+        self._set_status("Нет сети — трек продолжится, когда она появится")
+        self.playStateChanged.emit()
+
+        def again() -> None:
+            if row != self._current or not self._wants_play:
+                return
+            self._player.setSource(QUrl(url))
+            if position > 0:
+                self._player.setPosition(position)
+            self._player.play()
+
+        QTimer.singleShot(STREAM_RETRY_MS, again)
 
     def _next_index(self, *, manual: bool) -> int | None:
         count = len(self._queue)
@@ -1840,7 +1909,21 @@ class AppController(QObject):
         self._sync_controls()
 
     def _on_media_status(self, status: QMediaPlayer.MediaStatus) -> None:
+        if status == QMediaPlayer.MediaStatus.BufferedMedia and self._stream_retries:
+            if self._status.startswith("Нет сети"):
+                self._set_status("")  # сеть вернулась, играем дальше
+            self._loading = False
+            self.playStateChanged.emit()
         if status == QMediaPlayer.MediaStatus.EndOfMedia:
+            duration = self._player.duration()
+            if (
+                duration > 0
+                and self._player.position() < duration - EARLY_END_MS
+                and self._proxy.is_proxied(self._player.source().toString())
+            ):
+                # Поток кончился раньше трека — обрыв, а не конец: не листаем.
+                self._on_player_error(None, "поток оборвался")
+                return
             if self._sleep_end_of_track:  # таймер «до конца трека»
                 self.setSleep(0)
                 self._wants_play = False

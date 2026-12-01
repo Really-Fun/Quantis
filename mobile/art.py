@@ -44,11 +44,16 @@ _lock = threading.Lock()
 _images: OrderedDict[str, QImage] = OrderedDict()
 
 
-def _cache_dir() -> Path:
+def cache_root() -> Path:
+    """Кэш приложения (на телефоне — внутренняя память, чистится системой)."""
     base = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.CacheLocation
     )
-    path = Path(base or Path.home() / ".cache" / "quantis-mobile") / "covers"
+    return Path(base or Path.home() / ".cache" / "quantis-mobile")
+
+
+def _cache_dir() -> Path:
+    path = cache_root() / "covers"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

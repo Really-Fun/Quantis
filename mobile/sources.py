@@ -717,9 +717,16 @@ def forget_link(result: Result) -> None:
 
 
 def resolve(result: Result, token: str, proxy, *, fresh: bool = False) -> str:
-    """Адрес для QMediaPlayer: https:// Яндекса/SoundCloud или http://127.0.0.1 прокси."""
+    """Адрес для QMediaPlayer: http://127.0.0.1 прокси или HLS SoundCloud.
+
+    Прямые файлы Яндекса и SoundCloud тоже идут через прокси: он докачивает
+    трек вперёд и переживает обрыв сети. HLS (m3u8) плеер берёт сам — это
+    список кусков, а не один файл."""
     if result.source in (YANDEX, SOUNDCLOUD):
-        return _direct_link(result, token, fresh)
+        url = _direct_link(result, token, fresh)
+        if proxy is None or ".m3u8" in url:
+            return url
+        return proxy.url_for_direct(result, url, lambda: _direct_link(result, token, True))
     # ошибка YouTube — сейчас, а не в плеере
     youtube_stream(result.track_id, fresh=fresh)
     return proxy.url_for(result.track_id)
