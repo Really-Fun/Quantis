@@ -47,6 +47,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QColor
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from search_flow import SearchFlow
 from sources import SOUNDCLOUD, YANDEX, YOUTUBE, Result
 from stream_proxy import StreamProxy
 
@@ -260,6 +261,30 @@ class Collection(QObject):
         return self._albums
 
 
+_SOURCE_NAMES = {YANDEX: "Яндекс Музыкой", YOUTUBE: "YouTube", SOUNDCLOUD: "SoundCloud"}
+# Признаки того, что до сервиса не достучались (DNS, таймаут, обрыв): текст
+# исключения yt-dlp/requests — многострочная цепочка, людям она ни к чему.
+_OFFLINE_MARKS = (
+    "Failed to resolve",
+    "No address associated",
+    "timed out",
+    "Connection aborted",
+    "Connection refused",
+    "Connection reset",
+    "Network is unreachable",
+    "Temporary failure in name resolution",
+)
+
+
+def _search_error(text: str, source: str) -> str:
+    """Короткая ошибка поиска для строки статуса."""
+    if any(mark in text for mark in _OFFLINE_MARKS):
+        name = _SOURCE_NAMES.get(source, source)
+        return f"Нет связи с {name}. Проверь интернет или VPN."
+    first = text.strip().splitlines()[0] if text.strip() else "неизвестная ошибка"
+    return f"Поиск не удался: {first[:140]}"
+
+
 class AppController(QObject):
     sourceChanged = Signal()
     statusChanged = Signal()
@@ -331,8 +356,10 @@ class AppController(QObject):
         self._collection_seq = 0
         # Поиск Яндекса по всему: кроме треков — исполнители, альбомы, плейлисты.
         self._search_extras: dict = {}
-        # Номер поиска: ответ старого запроса не затирает новый. Кэш —
-        # повтор запроса (из истории, назад-вперёд) отвечает сразу.
+        # Какой запрос слать и какой ответ показывать — search_flow. Номер
+        # растёт с каждой правкой запроса: по нему отменяется предзагрузка.
+        # Кэш — повтор запроса (из истории, назад-вперёд) отвечает сразу.
+        self._flow = SearchFlow()
         self._search_gen = 0
         self._last_query = ""  # последний запрос поиска
         self._shown_query = ""  # запрос и источник выдачи на экране
@@ -1429,6 +1456,7 @@ class AppController(QObject):
             return
         if source != self._source:
             self._source = source
+            self._search_gen += 1  # предзагрузка из выдачи прежнего источника — отмена
             self._settings.setValue(SOURCE_KEY, source)
             self.sourceChanged.emit()
 
@@ -1491,20 +1519,18 @@ class AppController(QObject):
     @Slot(str)
     def search(self, query: str) -> None:
         """Поиск по Enter или смене источника: запрос — в недавние."""
+        self._flow.edited(query)
         self._search(query, remember=True)
 
-    @Slot()
-    def searchStale(self) -> None:
-        """Текст в поле изменился: ответ на прежний запрос не применяем.
+    @Slot(str)
+    def queryEdited(self, text: str) -> None:
+        """Текст в поле изменился (QML зовёт на каждое изменение).
 
-        Перестройка выдачи занимает на телефоне 0,2–0,3 с главного потока —
-        если она приходится на набор, буквы залипают. Старая выдача остаётся
-        на экране, новая придёт по паузе в наборе."""
-        self._search_gen += 1
-        self._shown_query = ""
-        if self._searching:
-            self._searching = False
-            self.searchingChanged.emit()
+        Выдача на экране не трогается: ответ на начало запроса остаётся и
+        дальше (см. search_flow). Отменяется только предзагрузка первого
+        трека, если запрос поменялся."""
+        if self._flow.edited(text):
+            self._search_gen += 1
 
     @Slot(str)
     def searchAsYouType(self, query: str) -> None:
@@ -1515,46 +1541,79 @@ class AppController(QObject):
         query = query.strip()
         if not query:
             return
-        self._last_query = query
         if remember:
             self._remember_query(query)
-        if query == self._shown_query and self._shown_source == self._source and not remember:
+        source = self._source
+        if query == self._shown_query and self._shown_source == source and not remember:
             return  # тот же запрос уже на экране
-        self._shown_query, self._shown_source = query, self._source
-        self._search_gen += 1
-        gen = self._search_gen
-        self._set_status("")
-        key = (self._source, query.casefold())
+        key = (source, query.casefold())
         cached = self._search_cache.get(key)
         if cached is not None and time.monotonic() - cached[0] < SEARCH_CACHE_S:
-            self._on_results(cached[1])
+            self._set_status("")
+            self._show_results(query, source, cached[1])
             return
-        self._searching = True
-        self.searchingChanged.emit()
-        if self._source == YANDEX:
+        if self._flow.request(query, source):
+            self._start_search(query, source)
+
+    def _start_search(self, query: str, source: str) -> None:
+        self._set_status("")  # прошлая ошибка не висит над новым поиском
+        self._set_searching(True)
+        if source == YANDEX:
             fn, args = sources.search_yandex_all, (self._token, query)
-        elif self._source == SOUNDCLOUD:
+        elif source == SOUNDCLOUD:
             fn, args = sources.search_soundcloud, (query,)
         else:
             fn, args = sources.search_youtube, (query,)
+        key = (source, query.casefold())
 
         def done(results) -> None:
             self._search_cache[key] = (time.monotonic(), results)
             while len(self._search_cache) > SEARCH_CACHE_LIMIT:  # старейший — вон
                 self._search_cache.pop(next(iter(self._search_cache)))
-            if gen == self._search_gen:
-                self._on_results(results)
+            show, nxt = self._flow.finished(query, source, self._source)
+            if show:
+                self._set_status("")
+                self._show_results(query, source, results)
+            self._continue_search(nxt)
 
         def failed(text: str) -> None:
-            if gen == self._search_gen:
+            show, nxt = self._flow.failed(query, source, self._source)
+            if show:
                 self._shown_query = ""  # не удалось — тот же запрос можно повторить
-                self._on_search_failed(text)
+                self._set_status(_search_error(text, source))
+            self._continue_search(nxt)
 
         self._run(fn, args, done, failed)
 
+    def _continue_search(self, nxt) -> None:
+        """Следующий запрос из очереди или конец поиска."""
+        if nxt is None:
+            self._set_searching(False)
+            return
+        query, source = nxt
+        key = (source, query.casefold())
+        cached = self._search_cache.get(key)
+        if cached is not None and time.monotonic() - cached[0] < SEARCH_CACHE_S:
+            show, nxt = self._flow.finished(query, source, self._source)
+            if show:
+                self._show_results(query, source, cached[1])
+            self._continue_search(nxt)
+            return
+        self._start_search(query, source)
+
+    def _set_searching(self, value: bool) -> None:
+        if value != self._searching:
+            self._searching = value
+            self.searchingChanged.emit()
+
+    def _show_results(self, query: str, source: str, results) -> None:
+        self._shown_query, self._shown_source = query, source
+        self._flow.shown(query, source)
+        self._search_gen += 1  # прежняя предзагрузка первого трека уже не нужна
+        self._last_query = query  # сыграют из выдачи — в недавние этот запрос
+        self._on_results(results)
+
     def _on_results(self, results) -> None:
-        self._searching = False
-        self.searchingChanged.emit()
         if isinstance(results, dict):
             top = results["tracks"][0] if results["tracks"] else None
         else:
@@ -1578,11 +1637,6 @@ class AppController(QObject):
         self._results.set_items(results)
         empty = not results and not any(extras.get(k) for k in ("artists", "albums", "playlists"))
         self._set_status("Ничего не нашлось" if empty else "")
-
-    def _on_search_failed(self, text: str) -> None:
-        self._searching = False
-        self.searchingChanged.emit()
-        self._set_status(f"Поиск не удался: {text}")
 
     # --- воспроизведение --------------------------------------------------
 
