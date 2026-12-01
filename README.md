@@ -14,7 +14,7 @@
   <a href="https://github.com/Really-Fun/Quantis/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Really-Fun/Quantis/ci.yml?branch=main&style=flat-square&labelColor=0d1117&label=CI" alt="CI"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.13%20%7C%203.14-22d3ee?style=flat-square&logo=python&logoColor=white&labelColor=0d1117" alt="Python"></a>
   <img src="https://img.shields.io/badge/Qt-PySide6-22d3ee?style=flat-square&logo=qt&logoColor=white&labelColor=0d1117" alt="PySide6">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-22d3ee?style=flat-square&labelColor=0d1117" alt="Platform">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-22d3ee?style=flat-square&labelColor=0d1117" alt="Platform">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Really-Fun/Quantis?style=flat-square&labelColor=0d1117&color=ec4899" alt="License"></a>
 </p>
 
@@ -88,6 +88,16 @@
 установщик `Quantis-<версия>-setup.exe` или portable-архив для Windows,
 `Quantis-<версия>-linux-x86_64.tar.gz` для Linux (распаковать и запустить `Quantis/Quantis`).
 Как собрать самому, в том числе вариант на libVLC, описано в [docs/build.md](docs/build.md).
+
+### Android (бета)
+
+Там же, в [**Releases**](https://github.com/Really-Fun/Quantis/releases/latest), лежит
+`Quantis-Android-<версия>-arm64-v8a.apk`. Это отдельное мобильное приложение:
+Яндекс.Музыка, YouTube и SoundCloud, «Моя волна», офлайн, тексты песен, игра в фоне
+и кнопки в шторке. Нужен Android 9+ на 64-битном ARM (почти любой телефон
+последних лет). Скачай APK на телефон и открой его; Android попросит разрешить
+установку из этого источника. Новые версии ставятся поверх, вход и скачанное
+сохраняются. Что умеет и как собрать: [mobile/README.md](mobile/README.md).
 
 ### Из исходников (Windows, Linux)
 
@@ -198,7 +208,7 @@ poetry run mypy                      # типы
 - [ ] Каталог плагинов: визуализатор, диктор между треками
 - [ ] Своя локальная музыка (папки, FLAC)
 - [ ] Spotify, VK
-- [ ] Android-клиент
+- [x] Android-клиент (бета)
 
 <img src="docs/assets/readme/divider.svg" alt="" width="100%">
 

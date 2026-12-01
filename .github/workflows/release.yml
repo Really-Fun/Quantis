@@ -1,6 +1,6 @@
 name: Release build
 
-# Собирает Windows (Qt и VLC) и Linux, проверяет сборки изнутри
+# Собирает Windows (Qt и VLC), Linux и APK для Android, проверяет сборки изнутри
 # (packaging/smoke) и кладёт файлы в ЧЕРНОВИК релиза v<версия из
 # pyproject.toml>. Дальше вручную: поправить описание → Publish. Тег
 # создаётся в момент публикации, на коммите, из которого собран черновик.
@@ -18,6 +18,8 @@ on:
       - "pyproject.toml"
       - "poetry.lock"
       - ".github/workflows/release.yml"
+      - "mobile/**"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 concurrency:
@@ -162,6 +164,18 @@ jobs:
             "dist/installer/${{ matrix.app }}-$VERSION-setup.exe" \
             "dist/installer/$PORTABLE.zip" \
             "dist/installer/$PORTABLE.rar"
+
+  # Подписанный APK беты для Android — тем же android.yml, что и проверка.
+  android:
+    name: Android
+    needs: draft
+    if: needs.draft.outputs.build == 'true'
+    uses: ./.github/workflows/android.yml
+    with:
+      tag: ${{ needs.draft.outputs.tag }}
+    secrets:
+      ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
 
   linux:
     name: Linux (qt + MPRIS)

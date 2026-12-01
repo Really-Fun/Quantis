@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 import os
+import re
 import runpy
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 import PySide6
@@ -32,7 +34,27 @@ from deploy_lib.android import android_config, buildozer  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
+
+def _version() -> tuple[str, str]:
+    """Версия APK — как у Quantis в pyproject.toml, и versionCode из неё.
+
+    Android ставит обновление, только если versionCode больше
+    установленного: 0.4.9 → 40900, 1.2.3 → 1020300 (две последние цифры —
+    запас на пересборку той же версии)."""
+    data = tomllib.loads((HERE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    version = data["project"]["version"]
+    found = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", version)
+    if found is None:
+        raise SystemExit(f"[quantis] версия {version!r} не вида X.Y.Z")
+    major, minor, patch = (int(g or 0) for g in found.groups())
+    return version, str(major * 1_000_000 + minor * 10_000 + patch * 100)
+
+
+VERSION, VERSION_CODE = _version()
+
 EXTRA = {
+    "version": VERSION,
+    "android.numeric_version": VERSION_CODE,
     # Метаданные активности: Qt читает background_running оттуда
     # (QtLoader.getMetaData → ComponentInfo.metaData), а android.meta_data
     # p4a кладёт в <application>. Файл вставляется в <activity> как есть,
@@ -54,7 +76,8 @@ EXTRA = {
     # Служебное для сборки не должно попадать в архив приложения.
     "source.exclude_dirs": "android,deployment,bin,.buildozer,__pycache__",
     "source.exclude_patterns": (
-        "deploy_android.py,slim_wheel.py,build_apk.sh,README.md,pysidedeploy.spec,buildozer.spec"
+        "deploy_android.py,slim_wheel.py,build_apk.sh,sign_apk.sh,README.md,"
+        "pysidedeploy.spec,buildozer.spec"
     ),
 }
 

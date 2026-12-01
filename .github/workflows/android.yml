@@ -11,13 +11,27 @@ on:
       - "mobile/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+  # Из release.yml: подписанный APK — в черновик релиза tag.
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      ANDROID_KEYSTORE_B64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
 
 concurrency:
-  group: android-${{ github.ref }}
+  # Вызов из релиза — своей группой: иначе push в ту же ветку отменял бы его.
+  group: android-${{ github.ref }}-${{ inputs.tag || 'ci' }}
   cancel-in-progress: true
 
+# write — только чтобы вызов из release.yml мог положить APK в черновик
+# (права вызванного workflow не выше, чем указаны здесь).
 permissions:
-  contents: read
+  contents: write
 
 env:
   PYSIDE_VERSION: "6.12.0"
@@ -121,9 +135,26 @@ jobs:
           subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pins])
           PY
 
+      # Релизный ключ из секретов (base64 от .jks) — только для релиза:
+      # сборки веток остаются отладочными. Пароль — не через GITHUB_ENV
+      # (многострочное значение там ломается), а в env шага сборки.
+      - name: Release keystore
+        if: inputs.tag
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Нет секрета ANDROID_KEYSTORE_B64"
+            exit 1
+          fi
+          ks="$RUNNER_TEMP/quantis-release.jks"
+          echo "$KEYSTORE_B64" | base64 -d > "$ks"
+          echo "QUANTIS_KEYSTORE=$ks" >> "$GITHUB_ENV"
+
       - name: Build APK
         env:
           ANDROID_SDK: ${{ env.CACHE }}/android-sdk
+          QUANTIS_KEYSTORE_PASSWORD: ${{ inputs.tag && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
           # андроидный SDK инструмент докачивает сам; android.jar для AAR —
           # из того же SDK, но он появляется только после первой сборки:
@@ -137,6 +168,22 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: QuantisMobile-${{ github.sha }}
-          path: mobile/QuantisMobile*.apk
+          path: |
+            mobile/QuantisMobile*.apk
+            mobile/Quantis-Android-*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: APK в черновик релиза
+        if: inputs.tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          shopt -s nullglob
+          apks=(mobile/Quantis-Android-*.apk)
+          if [ ${#apks[@]} -ne 1 ]; then
+            echo "::error::Нет подписанного APK (секреты ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD?)"
+            exit 1
+          fi
+          gh release upload "$TAG" "${apks[0]}" --clobber

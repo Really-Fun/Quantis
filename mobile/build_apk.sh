@@ -101,3 +101,12 @@ if [[ -z "$APK" ]]; then
 fi
 echo "$STAMP" > "$BUILD_CACHE/.quantis-stamp"
 ls -la "$APK"
+
+# С релизным ключом (QUANTIS_KEYSTORE…, см. sign_apk.sh) — ещё и APK для
+# людей: Quantis-Android-<версия>-<abi>.apk, ставится поверх прошлых.
+if [[ -n "${QUANTIS_KEYSTORE:-}" ]]; then
+    NAME="$(basename "$APK" -debug.apk)"   # QuantisMobile-0.4.9-arm64-v8a
+    RELEASE="$HERE/Quantis-Android-${NAME#QuantisMobile-}.apk"
+    "$HERE/sign_apk.sh" "$APK" "$RELEASE"
+    ls -la "$RELEASE"
+fi

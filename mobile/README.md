@@ -66,6 +66,27 @@ Qt Quick (QML, Material, тёмная тема) в `qml/`, логика — `bac
 
 APK появляется в этой папке. Установка: `adb install -r QuantisMobile*.apk`.
 
+Версия APK — из `pyproject.toml` (0.4.9 → versionCode 40900): Android
+ставит поверх, только если versionCode вырос.
+
+## Подпись релизным ключом
+
+Сборка даёт debug-APK с отладочным ключом машины, где он собран (в CI —
+каждый раз новым), поэтому такие APK не ставятся друг на друга. Для людей
+APK подписывается одним релизным ключом: тогда обновления встают поверх,
+вход и скачанное остаются.
+
+    export QUANTIS_KEYSTORE=~/.config/quantis-signing/quantis-release.jks
+    export QUANTIS_KEYSTORE_PASSWORD="$(cat ~/.config/quantis-signing/password.txt)"
+    ./build_apk.sh        # + Quantis-Android-<версия>-arm64-v8a.apk
+    ./sign_apk.sh in.apk out.apk   # или подписать готовый
+
+В CI ключ — секреты `ANDROID_KEYSTORE_B64` (base64 от .jks) и
+`ANDROID_KEYSTORE_PASSWORD`. `release.yml` вызывает `android.yml` и кладёт
+подписанный APK в черновик релиза рядом с Windows и Linux. **Ключ не
+терять**: без него обновление поверх невозможно, только удалить и
+поставить заново.
+
 Первая сборка идёт с нуля (Python, OpenSSL и рецепты python-for-android
 собираются из исходников). Дальше сборка p4a хранится в
 `~/.pyside6_android_deploy/build-<arch>` и повторная сборка только
