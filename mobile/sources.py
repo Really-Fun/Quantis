@@ -647,10 +647,23 @@ def resolve_yandex(token: str, track_id: str) -> str:
     return yandex_link(token, track_id)[0]
 
 
+def _youtube_retry_sleep(n: int) -> float:
+    return min(2**n, 4)
+
+
 def youtube_download_options(outtmpl: str) -> list[dict]:
     """Настройки yt-dlp для скачивания звука в файл (те же клиенты, что и поток)."""
     return [
-        {**opts, "outtmpl": outtmpl, "noprogress": True}
+        {
+            **opts,
+            "outtmpl": outtmpl,
+            "noprogress": True,
+            # Короткий запрос проще повторить, если googlevideo оборвёт соединение.
+            "http_chunk_size": 10 * 1024 * 1024,
+            "retries": 5,
+            "fragment_retries": 5,
+            "retry_sleep_functions": {"http": _youtube_retry_sleep, "fragment": _youtube_retry_sleep},
+        }
         for _name, opts in _youtube_attempts()
     ]
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import urllib.request
 from dataclasses import asdict
 from pathlib import Path
@@ -35,6 +36,26 @@ def _key(result: Result) -> str:
 
 def _safe(text: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in text)
+
+
+def _youtube_interrupted(exc: Exception) -> bool:
+    text = str(exc).casefold()
+    if "requested format is not available" in text:
+        return False
+    return isinstance(exc, (EOFError, TimeoutError, ConnectionResetError, ConnectionAbortedError)) or any(
+        marker in text for marker in (
+            "eof", "timed out", "timeout", "connection reset", "connection aborted",
+            "remote end closed", "incompleteread",
+        )
+    )
+
+
+def _download_file(opts: dict, url: str) -> Path:
+    import yt_dlp
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        return Path(ydl.prepare_filename(info))
 
 
 class OfflineStore:
@@ -149,20 +170,32 @@ class OfflineStore:
         return name
 
     def _download_youtube(self, result: Result, base: str) -> str:
-        return self._download_ytdlp(
-            sources.youtube_download_options(str(self.root / f"{base}.%(ext)s")),
-            f"https://www.youtube.com/watch?v={result.track_id}",
-        )
+        attempts = sources.youtube_download_options(str(self.root / f"{base}.%(ext)s"))
+        url = f"https://www.youtube.com/watch?v={result.track_id}"
+        errors = []
+        for opts in attempts:
+            for attempt in range(2):
+                try:
+                    path = _download_file(opts, url)
+                except Exception as exc:
+                    reason = " ".join(str(exc).removeprefix("ERROR: ").split())
+                    errors.append(reason[:200] or type(exc).__name__)
+                    if attempt or not _youtube_interrupted(exc):
+                        break
+                    # Тот же клиент и путь позволят yt-dlp докачать .part.
+                    time.sleep(2)
+                    continue
+                if path.is_file():
+                    return path.name
+                errors.append("yt-dlp не создал файл")
+                break
+        raise RuntimeError("Файл не скачался: " + "; ".join(errors))
 
     def _download_ytdlp(self, attempts: list[dict], url: str) -> str:
-        import yt_dlp
-
         error: Exception | None = None
         for opts in attempts:
             try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
-                    path = Path(ydl.prepare_filename(info))
+                path = _download_file(opts, url)
             except Exception as exc:
                 error = exc
                 continue

@@ -31,6 +31,17 @@ _TITLE_NOISE = re.compile(
     re.I,
 )
 
+_VERSION_WORDS = (
+    r"remix|mix|edit|version|ver\.|cover|live|remaster(?:ed)?|sped[\s-]*up|"
+    r"slowed|reverb|nightcore|acoustic|bootleg|rework|flip|vip|extended|"
+    r"ремикс|версия|кавер|feat\.?|ft\.?|prod\.?"
+)
+_DASH_VERSION = re.compile(rf"\s+[-–—]\s+[^-–—]*?\b(?:{_VERSION_WORDS})(?!\w)[^-–—]*$", re.I)
+_BRACKETS = re.compile(r"\s*[(\[][^)\]]*[)\]]")
+_FEAT = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s.*$", re.I)
+_ARTIST_SPLIT = re.compile(r",|&|\s+(?:feat\.?|ft\.?|featuring|x)\s", re.I)
+_CACHE_VERSION = 2
+
 
 @dataclass
 class Lyrics:
@@ -67,7 +78,14 @@ def _cache_path(result: Result) -> Path:
 
 def cached(result: Result) -> Lyrics | None:
     try:
-        return Lyrics(**json.loads(_cache_path(result).read_text(encoding="utf-8")))
+        raw = json.loads(_cache_path(result).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        version = raw.pop("v", 1)
+        lyrics = Lyrics(**raw)
+        if not lyrics.lines and version < _CACHE_VERSION:
+            return None  # Новый поиск может найти текст, который пропустил старый.
+        return lyrics
     except (OSError, ValueError, TypeError):
         return None
 
@@ -86,7 +104,8 @@ def fetch(result: Result, token: str) -> Lyrics:
     if found is None:
         found = _from_lrclib(result)
     lyrics = found or Lyrics()
-    _cache_path(result).write_text(json.dumps(asdict(lyrics), ensure_ascii=False), encoding="utf-8")
+    raw = {**asdict(lyrics), "v": _CACHE_VERSION}
+    _cache_path(result).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     return lyrics
 
 
@@ -120,7 +139,7 @@ def _artist_title(result: Result) -> tuple[str, str]:
     """У видео YouTube «Исполнитель - Название» часто в самом названии."""
     title = _TITLE_NOISE.sub("", result.title).strip()
     artist = result.artist.removesuffix(" - Topic").removesuffix("VEVO").strip()
-    if result.source != YANDEX and " - " in title:
+    if result.source != YANDEX and " - " in _DASH_VERSION.sub("", title):
         artist, title = (part.strip() for part in title.split(" - ", 1))
     return artist, title
 
@@ -135,29 +154,55 @@ def _lyrics_from_item(item: dict) -> Lyrics | None:
     return None
 
 
+def _search(artist: str, title: str) -> list[dict]:
+    query = urllib.parse.urlencode({"q": f"{artist} {title}".strip()})
+    return _get_json(f"{_LRCLIB}/search?{query}") or []
+
+
+def _pick(items: list[dict], duration: int, *, loose: bool = False) -> Lyrics | None:
+    def gap(item: dict) -> float:
+        if not duration or item.get("duration") is None:
+            return 0
+        return abs(float(item["duration"]) - duration)
+
+    def rank(item: dict) -> tuple:
+        delta = gap(item)
+        return (delta > 10, delta > 5, not item.get("syncedLyrics"), delta)
+
+    for item in sorted(items, key=rank)[:3]:
+        far = gap(item) > 10
+        if far and not loose:
+            continue
+        found = _lyrics_from_item(item)
+        if found:
+            if far and found.synced:
+                # Строки оригинала подходят, но подсветка шла бы мимо слов.
+                found.lines = [{"t": -1, "text": line["text"]} for line in found.lines if line["text"]]
+                found.synced = False
+            return found
+    return None
+
+
 def _from_lrclib(result: Result) -> Lyrics | None:
     artist, title = _artist_title(result)
     query = {"artist_name": artist, "track_name": title}
     if result.duration:
         query["duration"] = str(result.duration)
     try:
-        found = _lyrics_from_item(_get_json(f"{_LRCLIB}/get?{urllib.parse.urlencode(query)}"))
+        item = _get_json(f"{_LRCLIB}/get?{urllib.parse.urlencode(query)}")
+        found = _pick([item], result.duration, loose=True)
         if found:
             return found
     except Exception as exc:  # 404 — точного совпадения нет, ищем шире
         log.info("lrclib get: %s", exc)
-    items = _get_json(
-        f"{_LRCLIB}/search?{urllib.parse.urlencode({'q': f'{artist} {title}'.strip()})}"
-    )
-    # Ближайший по длине, если она известна; синхронный текст — лучше.
-    def rank(item: dict) -> tuple:
-        gap = abs(float(item.get("duration") or 0) - result.duration) if result.duration else 0
-        return (gap > 5, not item.get("syncedLyrics"), gap)
-
-    for item in sorted(items or [], key=rank)[:3]:
-        if result.duration and abs(float(item.get("duration") or 0) - result.duration) > 10:
-            continue
-        found = _lyrics_from_item(item)
+    items = _search(artist, title)
+    found = _pick(items, result.duration)
+    if found:
+        return found
+    base = _FEAT.sub("", _DASH_VERSION.sub("", _BRACKETS.sub("", title))).strip() or title
+    first = _ARTIST_SPLIT.split(artist, maxsplit=1)[0].strip() or artist
+    if (first, base) != (artist, title):
+        found = _pick(_search(first, base), result.duration, loose=True)
         if found:
             return found
-    return None
+    return _pick(items, result.duration, loose=True)
