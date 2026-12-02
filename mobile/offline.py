@@ -179,6 +179,8 @@ class OfflineStore:
                     path = _download_file(opts, url)
                 except Exception as exc:
                     reason = " ".join(str(exc).removeprefix("ERROR: ").split())
+                    if opts.get("proxy"):
+                        reason = "Не удалось скачать через прокси"
                     errors.append(reason[:200] or type(exc).__name__)
                     if attempt or not _youtube_interrupted(exc):
                         break

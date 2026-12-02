@@ -12,8 +12,11 @@ import random
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypeVar
+
+import net_proxy
+from youtube_limit import Cooldown
 
 SEARCH_LIMIT = 20
 OFFLINE = "Нет сети"  # текст ошибки, по которому интерфейс узнаёт офлайн
@@ -57,6 +60,21 @@ _stream_locks_guard = threading.Lock()
 _streams: dict[str, YoutubeStream] = {}
 
 
+youtube_limit = Cooldown()
+_youtube_proxy = ""
+
+
+def set_youtube_proxy(text: str) -> str:
+    global _youtube_proxy, _streams
+    value = net_proxy.normalize_proxy(text)
+    with _stream_locks_guard:
+        if _youtube_proxy != value:
+            _youtube_proxy = value
+            # Незавершённые запросы сохранят ответ только в старом словаре.
+            _streams = {}
+    return value
+
+
 @dataclass(frozen=True)
 class YoutubeStream:
     """Прямая ссылка googlevideo и заголовки, без которых она не отвечает."""
@@ -66,14 +84,22 @@ class YoutubeStream:
     content_type: str
     size: int | None
     expires: float
+    proxy: str = field(default="", repr=False)
 
 
 def search_youtube(query: str) -> list[Result]:
     import yt_dlp
 
     opts = {"quiet": True, "no_warnings": True, "extract_flat": True}
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    proxy = _youtube_proxy
+    opts.update(net_proxy.options(proxy))
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{SEARCH_LIMIT}:{query}", download=False)
+    except Exception:
+        if proxy:
+            raise RuntimeError("Поиск YouTube через прокси не удался") from None
+        raise
     results = []
     for entry in (info or {}).get("entries") or []:
         video_id = entry.get("id")
@@ -143,22 +169,31 @@ def youtube_stream(video_id: str, *, fresh: bool = False) -> YoutubeStream:
     with _stream_locks_guard:
         lock = _stream_locks.setdefault(video_id, threading.Lock())
     with lock:  # трек и его предзагрузка не разбирают одно видео вдвоём
-        cached = _streams.get(video_id)
+        with _stream_locks_guard:
+            streams, proxy = _streams, _youtube_proxy
+            cached = streams.get(video_id)
         if cached is not None and not fresh and cached.expires > time.time():
             return cached
         url = f"https://www.youtube.com/watch?v={video_id}"
         error: Exception | None = None
         for name, opts in _youtube_attempts():
+            generation = youtube_limit.check()
+            opts.update(net_proxy.options(proxy))
+            attempt = opts["logger"]
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=False)
             except Exception as exc:
+                attempt.error(exc)
+                info = None
                 error = exc
                 if name == "android" and "format is not available" in str(exc):
                     _android_client_ok = False
-                continue
-            stream_url = info.get("url")
+            stream_url = (info or {}).get("url")
             if not stream_url:
+                if attempt.limited:
+                    youtube_limit.block()
+                    youtube_limit.check()
                 continue
             ext = info.get("ext") or "m4a"
             stream = YoutubeStream(
@@ -169,14 +204,14 @@ def youtube_stream(video_id: str, *, fresh: bool = False) -> YoutubeStream:
                 content_type="audio/webm" if ext == "webm" else "audio/mp4",
                 size=info.get("filesize") or None,
                 expires=_expires(stream_url),
+                proxy=proxy,
             )
-            _streams[video_id] = stream
+            youtube_limit.success(generation)
+            with _stream_locks_guard:
+                streams[video_id] = stream
             return stream
-        if error is not None and "not a bot" in str(error):
-            raise RuntimeError(
-                "YouTube просит подтвердить, что вы не бот. Попробуйте позже "
-                "или найдите трек в Яндексе."
-            )
+        if proxy:
+            raise RuntimeError("YouTube не отдал звук через прокси")
         raise RuntimeError(f"YouTube не отдал звук: {error}")
 
 
@@ -656,6 +691,7 @@ def youtube_download_options(outtmpl: str) -> list[dict]:
     return [
         {
             **opts,
+            **net_proxy.options(_youtube_proxy),
             "outtmpl": outtmpl,
             "noprogress": True,
             # Короткий запрос проще повторить, если googlevideo оборвёт соединение.

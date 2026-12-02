@@ -161,6 +161,49 @@ Item {
                 onClicked: app.setSource("soundcloud")
             }
 
+            SectionLabel { text: "Прокси YouTube" }
+            InputField {
+                id: proxyAddress
+                Layout.fillWidth: true
+                Layout.minimumHeight: theme.touch
+                Accessible.name: "Адрес прокси YouTube"
+                placeholderText: "схема://хост:порт"
+                Component.onCompleted: text = app.youtubeProxy
+                echoMode: TextInput.PasswordEchoOnEdit
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+            }
+            Text {
+                Layout.fillWidth: true
+                text: "HTTP, SOCKS5 или SOCKS5H. Чтобы выключить прокси, сохраните пустое поле."
+                color: theme.textDim
+                font.family: theme.ui
+                wrapMode: Text.WordWrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                PillButton {
+                    Layout.fillWidth: true
+                    variant: "outlined"
+                    text: "Сохранить"
+                    onClicked: app.saveYoutubeProxy(proxyAddress.text)
+                }
+                PillButton {
+                    Layout.fillWidth: true
+                    variant: "outlined"
+                    text: "Проверить"
+                    onClicked: app.checkYoutubeProxy(proxyAddress.text)
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: app.youtubeProxyStatus
+                Accessible.name: text
+                color: theme.accentInk
+                font.family: theme.ui
+                wrapMode: Text.WordWrap
+            }
+
             // --- Аккаунт -----------------------------------------------------
             SectionLabel { text: "Аккаунт" }
             LinkRow {

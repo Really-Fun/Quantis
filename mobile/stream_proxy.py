@@ -20,6 +20,7 @@ _STALL_LIMIT секунд. Длинные миксы качаются не це�
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -33,6 +34,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import net_proxy
 import sources
 
 log = logging.getLogger(__name__)
@@ -41,12 +43,16 @@ _CHUNK = 8 * 1024 * 1024  # кусок у CDN
 _CHUNK_READ = 64 * 1024  # читаем у CDN и пишем плееру
 _RECONNECTS = 6  # прямая отдача (перемотка далеко вперёд), без буфера
 _TIMEOUT = 20
-_AHEAD = 36 * 1024 * 1024  # запас вперёд от того, что прочитал плеер
+_AHEAD = 80 * 1024 * 1024  # запас вперёд от того, что прочитал плеер
 _JUMP = 4 * 1024 * 1024  # запрос дальше скачанного на столько — мимо буфера
 _STALL_LIMIT = 120.0  # столько ждём сеть, потом плеер получит обрыв
 _BACKOFF = (1.0, 2.0, 4.0, 5.0)  # паузы между переподключениями
 
 Opener = Callable[[int, int], object]  # (start, end) -> ответ с read()
+
+
+class DirectRangeError(Exception):
+    """Диапазон вытеснен или диск заполнен: продолжить напрямую с этого байта."""
 
 
 class StreamStalledError(RuntimeError):
@@ -89,6 +95,7 @@ class _Buffer:
         path: Path,
         *,
         ahead: int = _AHEAD,
+        tail: int = 16 * 1024 * 1024,
         stall_limit: float = _STALL_LIMIT,
     ) -> None:
         self.key = key
@@ -96,6 +103,9 @@ class _Buffer:
         self._opener = opener
         self.opener = opener
         self._path = path
+        self._capacity = ahead + tail
+        self._first = 0
+        self.disk_full = False
         self._ahead = ahead
         self._stall_limit = stall_limit
         self.have = 0  # скачано подряд с начала
@@ -145,6 +155,10 @@ class _Buffer:
                     raise ConnectionError("CDN отдал меньше, чем просили")
                 failures = 0
             except Exception as exc:
+                if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+                    self.disk_full = True
+                    self.close()
+                    return
                 if self._closed.is_set():
                     return
                 if got:
@@ -161,7 +175,12 @@ class _Buffer:
             while view:
                 if self._closed.is_set():
                     raise StreamClosedError(self.key)
-                written = os.pwrite(self._fd, view, offset)
+                index = offset % self._capacity
+                part = view[:self._capacity - index]
+                written = os.pwrite(self._fd, part, index)
+                if written == 0:
+                    raise OSError(errno.ENOSPC, "Нет места для буфера")
+                self._first = max(0, offset + written - self._capacity)
                 view, offset = view[written:], offset + written
 
     def read(self, offset: int, size: int) -> bytes:
@@ -171,21 +190,30 @@ class _Buffer:
             self._cond.notify_all()
             waited_from = time.monotonic()
             while self.have <= offset:
+                if self.disk_full:
+                    raise DirectRangeError
                 if self._closed.is_set():
                     raise StreamClosedError(self.key)
                 since = time.monotonic() - max(self._progress_at, waited_from)
                 if since > self._stall_limit:
                     raise StreamStalledError(f"{self.key}: нет сети {since:.0f} с")
                 self._cond.wait(0.5)
+            if self.disk_full:
+                raise DirectRangeError
             if self._closed.is_set():
                 raise StreamClosedError(self.key)
             size = min(size, self.have - offset)
             self._served = max(self._served, offset + size)
             self._cond.notify_all()
         with self._io:
+            if self.disk_full:
+                raise DirectRangeError
             if self._closed.is_set():
                 raise StreamClosedError(self.key)
-            return os.pread(self._fd, size, offset)
+            if offset < self._first:
+                raise DirectRangeError
+            index = offset % self._capacity
+            return os.pread(self._fd, min(size, self._capacity - index), index)
 
     @property
     def closed(self) -> bool:
@@ -199,8 +227,10 @@ class _Buffer:
         with self._cond:
             self._cond.notify_all()
         with self._io:
-            with contextlib.suppress(OSError):
-                os.close(self._fd)
+            if self._fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(self._fd)
+                self._fd = None
         with contextlib.suppress(OSError):
             self._path.unlink()
 
@@ -250,15 +280,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             buffer = self.server.buffer_for(key, total, opener, start=start)
+            offset = start
             if buffer is not None and start <= buffer.have + _JUMP:
-                offset = start
                 while offset <= last:
-                    data = buffer.read(offset, min(_CHUNK_READ, last - offset + 1))
+                    try:
+                        data = buffer.read(offset, min(_CHUNK_READ, last - offset + 1))
+                    except DirectRangeError:
+                        break
                     self.wfile.write(data)
                     offset += len(data)
-            else:  # хвост для метаданных или перемотка далеко: напрямую
-                if not _pump(opener, start, last, self.wfile):
-                    self.close_connection = True
+            if offset <= last and not _pump(opener, offset, last, self.wfile):
+                self.close_connection = True
         except (BrokenPipeError, ConnectionResetError):
             pass  # плеер закрыл соединение: перемотка или другой трек
         except (StreamClosedError, StreamStalledError) as exc:
@@ -312,6 +344,7 @@ class _Server(ThreadingHTTPServer):
         for leftover in cache_dir.glob("*.part") if cache_dir.is_dir() else ():
             with contextlib.suppress(OSError):
                 leftover.unlink()
+        self._disk_full_key = None
         self._buffer_seq = 0
         self._sizes: dict[str, tuple[int, str]] = {}
         # Прямые файлы: ключ -> [ссылка, функция за свежей ссылкой].
@@ -348,19 +381,19 @@ class _Server(ThreadingHTTPServer):
         total, content_type = self._probe(key, direct)
         return direct, total, content_type
 
-    def _request(self, url: str, headers: dict, start: int, end: int):
+    def _request(self, url: str, headers: dict, start: int, end: int, proxy: str = ""):
         request = urllib.request.Request(url, headers={**headers, "Range": f"bytes={start}-{end}"})
-        return urllib.request.urlopen(request, timeout=_TIMEOUT, context=self._ssl)
+        return net_proxy.open_request(request, proxy, self._ssl, _TIMEOUT)
 
     def _open_youtube(self, video_id: str, start: int, end: int):
         stream = sources.youtube_stream(video_id)
         try:
-            return self._request(stream.url, stream.headers, start, end)
+            return self._request(stream.url, stream.headers, start, end, stream.proxy)
         except urllib.error.HTTPError as exc:
             if exc.code != 403:
                 raise
             stream = sources.youtube_stream(video_id, fresh=True)  # ссылка протухла
-            return self._request(stream.url, stream.headers, start, end)
+            return self._request(stream.url, stream.headers, start, end, stream.proxy)
 
     def _open_direct(self, ident: str, start: int, end: int):
         entry = self._direct[ident]
@@ -408,14 +441,23 @@ class _Server(ThreadingHTTPServer):
             buffer = self._buffer
             if buffer is not None and buffer.key == key and not buffer.closed:
                 return buffer
+            if self._disk_full_key == key or (buffer and buffer.key == key and buffer.disk_full):
+                return None
             if start > _JUMP:
                 return None
-            self._cache_dir.mkdir(parents=True, exist_ok=True)
             self._buffer_seq += 1
             path = self._cache_dir / f"{key}-{self._buffer_seq}.part"
-            old, self._buffer = buffer, _Buffer(key, total, opener, path)
+            try:
+                self._cache_dir.mkdir(parents=True, exist_ok=True)
+                fresh = _Buffer(key, total, opener, path)
+            except OSError as exc:
+                if exc.errno != errno.ENOSPC:
+                    raise
+                self._disk_full_key = key
+                return None
+            self._disk_full_key = None
+            old, self._buffer = buffer, fresh
             self._buffer.start()
-            fresh = self._buffer
         if old is not None:
             old.close()
         return fresh

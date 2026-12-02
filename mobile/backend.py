@@ -18,6 +18,7 @@ from urllib.parse import quote
 
 import art
 import lyrics
+import net_proxy
 import offline
 import sources
 from android_media import (
@@ -30,6 +31,7 @@ from android_media import (
     SEEK_BASE,
     MediaControls,
 )
+from prefetch import Prefetch
 from PySide6.QtCore import (
     Property,
     QAbstractListModel,
@@ -312,10 +314,17 @@ class AppController(QObject):
     homeChanged = Signal()
     onboardedChanged = Signal()
     motionChanged = Signal()
+    youtubeProxyChanged = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = QSettings()
+        self._youtube = net_proxy.ProxySettings(
+            self._settings.value(net_proxy.ProxySettings.key, ""),
+            sources.set_youtube_proxy, self._settings.setValue,
+            self.youtubeProxyChanged.emit,
+        )
+        self._prefetch = Prefetch()
         self._pool = QThreadPool.globalInstance()
         self._jobs: set[Job] = set()
         self._token = str(self._settings.value(TOKEN_KEY, "") or "")
@@ -426,6 +435,7 @@ class AppController(QObject):
         self._controls_timer = QTimer(self)
         self._controls_timer.setInterval(400)
         self._controls_timer.timeout.connect(self._poll_controls)
+        self._controls_timer.timeout.connect(lambda: self._prefetch_tick(self.position))
         self._controls_timer.start()
         # Лайк, повтор и волна меняются и из приложения: плашку — следом.
         for signal in (self.likesChanged, self.modeChanged, self.waveChanged):
@@ -762,7 +772,6 @@ class AppController(QObject):
         queue.insert(self._current + 1, item)
         self._set_queue(queue)
         self._planned_next = self._current + 1  # и в перемешивании — он
-        self._prefetch_result(item)
         self._flash("Сыграет следующим")
 
     @Slot(str, int)
@@ -788,6 +797,7 @@ class AppController(QObject):
         return item is not None and self._is_liked(item)
 
     def _set_queue(self, items: list[Result]) -> None:
+        self._prefetch.reset()
         planned = (
             self._queue[self._planned_next]
             if self._planned_next is not None and self._planned_next < len(self._queue)
@@ -1427,6 +1437,22 @@ class AppController(QObject):
             self._settings.setValue(ONBOARDED_KEY, False)
             self.onboardedChanged.emit()
 
+    @Property(str, notify=youtubeProxyChanged)
+    def youtubeProxy(self):
+        return self._youtube.value
+
+    @Property(str, notify=youtubeProxyChanged)
+    def youtubeProxyStatus(self):
+        return self._youtube.status
+
+    @Slot(str)
+    def saveYoutubeProxy(self, text):
+        self._youtube.save(text)
+
+    @Slot(str)
+    def checkYoutubeProxy(self, text):
+        self._youtube.check(text, self._run)
+
     @Property(bool, notify=playStateChanged)
     def playing(self) -> bool:
         return self._is_playing() or self._wants_play
@@ -1653,6 +1679,7 @@ class AppController(QObject):
         if not 0 <= row < len(self._queue):
             return
         self._wave_feedback_end()
+        self._prefetch.new_track()
         self._current = row
         self._planned_next = None
         self._retried = None
@@ -1709,10 +1736,17 @@ class AppController(QObject):
             self._proxy.stop_buffering()  # файл с телефона или HLS: буфер не нужен
         self._player.setSource(QUrl(url))
         self._player.play()
-        # Следующий выбираем сейчас (в перемешивании — тоже), его и готовим.
-        self._planned_next = self._next_index(manual=True)
-        if self._planned_next is not None:
-            self._prefetch_result(self._queue[self._planned_next])
+
+    def _prefetch_tick(self, position: int) -> None:
+        if self._loading or not self._is_playing() or self._repeat == REPEAT_ONE:
+            return
+        self._planned_next = self._next_index(manual=False)
+        row = self._planned_next
+        if row is None or row == self._current:
+            return
+        target = self._queue[row]
+        if self._prefetch.due(target, position, self.duration):
+            self._prefetch_result(target, self._prefetch.generation)
 
     def _on_resolve_failed(self, text: str) -> None:
         self._loading = False
@@ -1721,16 +1755,16 @@ class AppController(QObject):
         self.playStateChanged.emit()
         self._sync_controls()
 
-    def _prefetch_result(self, result: Result) -> None:
+    def _prefetch_result(self, result: Result, generation=None) -> None:
         """Ссылку разобрать заранее: YouTube — секунды, Яндекс и SoundCloud —
         запросы к API. Готовая лежит в кэше sources, касание играет сразу."""
-        if self._offline.has(result):
+        if self._offline.has(result) or (result.source == YOUTUBE and sources.youtube_limit.minutes()):
             return
         if result.source == YANDEX and not self._token:
             return
         self._run(
-            lambda: sources.resolve(result, self._token, self._proxy),
-            (),
+            self._prefetch.resolve,
+            (result, self._token, self._proxy, generation),
             lambda _: None,
             lambda _: None,
         )
@@ -1890,11 +1924,14 @@ class AppController(QObject):
 
     @Slot()
     def toggleShuffle(self) -> None:
+        self._prefetch.reset()
+        self._planned_next = None
         self._shuffle = not self._shuffle
         self.modeChanged.emit()
 
     @Slot()
     def cycleRepeat(self) -> None:
+        self._prefetch.reset()
         self._repeat = (self._repeat + 1) % 3
         self.modeChanged.emit()
 
@@ -1902,6 +1939,7 @@ class AppController(QObject):
         return self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
 
     def _on_play_state(self, *_: object) -> None:
+        self._prefetch.playing(self._is_playing())
         self.playStateChanged.emit()
         self._sync_controls()
 

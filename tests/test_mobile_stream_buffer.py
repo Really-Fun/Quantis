@@ -271,3 +271,67 @@ def test_leftover_parts_are_removed_on_start(tmp_path):
         assert not (stream_dir / "old.part").exists()
     finally:
         proxy.close()
+
+
+def test_long_file_wraps_and_old_range_bypasses(tmp_path):
+    data = bytes((i // 177) % 251 for i in range(len(DATA)))
+    buf = make(FlakyOpener(data), tmp_path, ahead=55000, tail=28000)
+    try:
+        assert read_all(buf) == data
+        assert (tmp_path / "k.part").stat().st_size <= 83000
+        assert read_all(buf, len(data) - 1000) == data[-1000:]
+        with pytest.raises(stream_proxy.DirectRangeError):
+            buf.read(0, 100)
+    finally:
+        buf.close()
+
+
+def test_enospc_continues_directly(tmp_path, monkeypatch):
+    import errno
+
+    def full(*_):
+        raise OSError(errno.ENOSPC, "Нет места")
+
+    monkeypatch.setattr(stream_proxy.os, "pwrite", full)
+    opener = FlakyOpener(DATA)
+    buf = make(opener, tmp_path, stall_limit=0.1)
+    try:
+        with pytest.raises(stream_proxy.DirectRangeError):
+            buf.read(0, 128)
+        assert buf.closed
+        assert opener.opens == 1
+    finally:
+        buf.close()
+
+
+def test_handler_resumes_at_first_missing_byte_after_enospc(tmp_path, monkeypatch):
+    import errno
+    from types import SimpleNamespace
+
+    data = bytes((i // 177) % 251 for i in range(len(DATA)))
+    opener = FlakyOpener(data)
+    original = stream_proxy.os.pwrite
+
+    def full(fd, view, offset):
+        if offset >= 77_777:
+            raise OSError(errno.ENOSPC, "Нет места")
+        return original(fd, view[:77_777 - offset], offset)
+
+    monkeypatch.setattr(stream_proxy.os, "pwrite", full)
+    buf = make(opener, tmp_path, ahead=55000)
+    handler = object.__new__(stream_proxy._Handler)
+    handler.server = SimpleNamespace(
+        source_for=lambda *_: (opener, len(data), "audio/mpeg"),
+        buffer_for=lambda *_, **kw: buf,
+    )
+    handler.path = "/yt/id"
+    handler.headers = {}
+    handler.wfile = io.BytesIO()
+    handler.send_response = handler.send_header = lambda *_: None
+    handler.end_headers = lambda: None
+    try:
+        handler.do_GET()
+        assert handler.wfile.getvalue() == data
+        assert buf.closed
+    finally:
+        buf.close()
