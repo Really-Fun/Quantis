@@ -32,8 +32,8 @@ from android_media import (
     SEEK_BASE,
     MediaControls,
 )
-from prefetch import Prefetch
 from playback_features import PlaybackFeatures
+from prefetch import Prefetch
 from PySide6.QtCore import (
     Property,
     QAbstractListModel,

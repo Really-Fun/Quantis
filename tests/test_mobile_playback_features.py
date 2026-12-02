@@ -225,7 +225,7 @@ def test_periodic_save_keeps_last_atomic_snapshot(tmp_path, monkeypatch):
     store.save([track(0)], 0, 10000, False, 1, force=False)
     assert store.load()[2] == 10000
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError("Запись прервана")
 
     monkeypatch.setattr(session_store.json, "dump", fail)
