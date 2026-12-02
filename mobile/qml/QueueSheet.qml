@@ -27,7 +27,6 @@ Drawer {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.bottomMargin: sheet.bottomPadding
         spacing: 0
 
         Rectangle { // ручка шторки
@@ -59,6 +58,29 @@ Drawer {
                 }
             }
             Item { Layout.fillWidth: true }
+            IconButton {
+                id: more
+                iconName: "more-vertical"
+                label: "Действия с очередью"
+                onClicked: queueMenu.popup(more, 0, height)
+                Menu {
+                    id: queueMenu
+                    MenuItem {
+                        text: "Сохранить как плейлист"
+                        Accessible.name: text
+                        implicitHeight: theme.touch
+                        enabled: app.queue.count > 0
+                        onTriggered: playlistDialog.openCreate("queue", -1)
+                    }
+                    MenuItem {
+                        text: "Очистить после текущего"
+                        Accessible.name: text
+                        implicitHeight: theme.touch
+                        enabled: app.waveActive || app.queueIndex + 1 < app.queue.count
+                        onTriggered: app.editQueue("clear", -1)
+                    }
+                }
+            }
             IconButton { iconName: "x"; label: "Закрыть очередь"; onClicked: sheet.close() }
         }
         ListView {
@@ -71,9 +93,15 @@ Drawer {
             delegate: TrackRow {
                 listName: "queue"
                 current: index === app.queueIndex
-                opacity: index < app.queueIndex ? 0.5 : 1 // уже сыгранные — тише
             }
             ScrollIndicator.vertical: ScrollIndicator {}
+        }
+        RowLayout {
+            visible: app.queueUndoAvailable
+            Layout.fillWidth: true
+            Layout.leftMargin: theme.gutter
+            Text { Layout.fillWidth: true; text: "Трек удалён"; color: theme.text }
+            PillButton { text: "Отменить"; variant: "text"; onClicked: app.undoQueue() }
         }
     }
 }

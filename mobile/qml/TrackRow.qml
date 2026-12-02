@@ -22,6 +22,7 @@ ItemDelegate {
     width: ListView.view ? ListView.view.width : implicitWidth
     height: 72
     padding: 0
+    verticalPadding: 0
     leftPadding: theme.gutter
     rightPadding: 4
     Accessible.name: title + ", " + artist
