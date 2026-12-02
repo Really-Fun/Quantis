@@ -97,3 +97,35 @@ def test_clearing_queue_sends_no_skip(app):
     before = len(app.jobs)
     app._stop_wave()
     assert len(app.jobs) == before and app._started_at is None
+
+
+def test_undo_survives_pause_while_replacement_loads(restored, monkeypatch):  # noqa: F811
+    app = restored
+    monkeypatch.setattr(app, "_run", lambda *a: None)
+    app._shuffle = False
+    app._play_at(1)
+    before = list(app._queue)
+    app.editQueue("remove", 1)
+    app.toggle()  # замена ещё грузится: пауза
+    app.undoQueue()
+    assert app._queue == before and app._current == 1
+
+
+def test_network_retry_does_not_touch_restarted_track(restored, monkeypatch):  # noqa: F811
+    import backend
+
+    app = restored
+    monkeypatch.setattr(app, "_run", lambda *a: None)
+    timers = []
+    app._play_at(1)
+
+    class Timer:
+        @staticmethod
+        def singleShot(_ms, *rest):
+            timers.append(rest[-1])
+
+    monkeypatch.setattr(backend, "QTimer", Timer)
+    app._wait_for_network("http://127.0.0.1:1/yt/a")
+    app._play_at(1)  # тот же трек запущен заново
+    timers[0]()
+    assert app._player.source().isEmpty()

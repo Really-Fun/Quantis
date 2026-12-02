@@ -36,3 +36,15 @@ def test_new_proxy_clears_cooldown():
     finally:
         sources.set_youtube_proxy("")
         sources.youtube_limit.success()
+
+
+def test_late_429_of_old_proxy_does_not_block_new_one():
+    from youtube_limit import Cooldown
+
+    limit = Cooldown(clock=lambda: 0)
+    old = limit.check()
+    limit.success()  # сменили прокси
+    limit.block(old)
+    assert limit.minutes() == 0
+    limit.block(limit.check())
+    assert limit.minutes() == 5

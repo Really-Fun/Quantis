@@ -14,8 +14,12 @@ class Cooldown:
         self._until = 0
         self._delay = 5
 
-    def block(self):
+    def block(self, generation=None):
+        """generation — из check() перед запросом: ответ, пришедший после
+        смены прокси или уже начатой паузы, новую паузу не ставит."""
         with self._lock:
+            if generation is not None and generation != self._generation:
+                return
             now = self._clock()
             if now >= self._until:
                 self._generation += 1
@@ -26,6 +30,8 @@ class Cooldown:
         with self._lock:
             if generation is not None and generation != self._generation:
                 return
+            if generation is None:
+                self._generation += 1
             self._until = 0
             self._delay = 5
 

@@ -70,6 +70,12 @@ class PlaybackFeatures:
         self.reset_listen(song)
         return self.generation
 
+    def pause_loading(self, position):
+        """Пауза, пока ссылка ещё ищется: отмена удаления остаётся в силе."""
+        generation = self.start(None, position)
+        if self.undo:
+            self.undo.generation = generation
+
     def reset_listen(self, song):
         self.song = song
         self.clock = SoundClock()

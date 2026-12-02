@@ -36,7 +36,7 @@ def fetch_mix(video_id: str) -> list[Result]:
     """Микс по ролику; сам ролик и всё без длины или длиннее MAX_SECONDS — вон."""
     import yt_dlp
 
-    sources.youtube_limit.check()
+    generation = sources.youtube_limit.check()
     proxy = sources.youtube_proxy()
     opts = {
         "quiet": True,
@@ -53,7 +53,7 @@ def fetch_mix(video_id: str) -> list[Result]:
     except Exception as exc:
         attempt.error(exc)
         if attempt.limited:
-            sources.youtube_limit.block()
+            sources.youtube_limit.block(generation)
             sources.youtube_limit.check()
         if proxy:
             raise RuntimeError("Рекомендации YouTube через прокси не загрузились") from None

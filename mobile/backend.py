@@ -2075,10 +2075,11 @@ class AppController(QObject):
 
     def _play_direct(self, track: Result, text: str) -> None:
         position = self._player.position()
+        generation = self._features.generation
         self._retried = track  # прямая ссылка уже свежая: второй раз не берём
 
         def done(url: str) -> None:
-            if self._track() is not track:
+            if self._track() is not track or generation != self._features.generation:
                 return  # пока ждали, включили другое (в том числе на той же строке)
             self._player.setSource(QUrl(url))
             if position > 0:
@@ -2095,12 +2096,17 @@ class AppController(QObject):
 
     def _wait_for_network(self, url: str) -> None:
         track, position = self._track(), self._player.position()
+        generation = self._features.generation
         self._loading = True
         self._set_status("Нет сети — трек продолжится, когда она появится")
         self.playStateChanged.emit()
 
         def again() -> None:
-            if self._track() is not track or not self._wants_play:
+            if (
+                self._track() is not track
+                or generation != self._features.generation
+                or not self._wants_play
+            ):
                 return
             self._player.setSource(QUrl(url))
             if position > 0:
@@ -2134,7 +2140,7 @@ class AppController(QObject):
             self._wants_play = False
             self._player.pause()
         elif self._loading and self._wants_play:
-            self._features.start(None, self.position)
+            self._features.pause_loading(self.position)
             self._clear_playback()
             self.checkpoint()
         elif self._track() is None:

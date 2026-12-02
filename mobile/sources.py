@@ -197,7 +197,7 @@ def youtube_stream(video_id: str, *, fresh: bool = False) -> YoutubeStream:
             stream_url = (info or {}).get("url")
             if not stream_url:
                 if attempt.limited:
-                    youtube_limit.block()
+                    youtube_limit.block(generation)
                     youtube_limit.check()
                 continue
             ext = info.get("ext") or "m4a"
