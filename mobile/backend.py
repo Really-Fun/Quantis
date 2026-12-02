@@ -14,6 +14,7 @@ import time
 import traceback
 import wave
 from dataclasses import asdict
+from pathlib import Path
 from urllib.parse import quote
 
 import art
@@ -32,6 +33,7 @@ from android_media import (
     MediaControls,
 )
 from prefetch import Prefetch
+from playback_features import PlaybackFeatures
 from PySide6.QtCore import (
     Property,
     QAbstractListModel,
@@ -40,6 +42,7 @@ from PySide6.QtCore import (
     QObject,
     QRunnable,
     QSettings,
+    QStandardPaths,
     Qt,
     QThreadPool,
     QTimer,
@@ -81,6 +84,10 @@ EARLY_END_MS = 5000  # «конец» раньше длины трека на с
 SEARCH_CACHE_S = 300  # повтор того же запроса за 5 минут — без сети
 SEARCH_CACHE_LIMIT = 30
 REPEAT_OFF, REPEAT_ALL, REPEAT_ONE = 0, 1, 2
+
+
+def playback_data_dir() -> Path:
+    return Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation))
 
 
 class _Signals(QObject):
@@ -315,6 +322,9 @@ class AppController(QObject):
     onboardedChanged = Signal()
     motionChanged = Signal()
     youtubeProxyChanged = Signal()
+    queueEditChanged = Signal()
+    statsChanged = Signal()
+    statsReady = Signal(int, object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -442,9 +452,18 @@ class AppController(QObject):
             signal.connect(self._sync_controls)
 
         self._player = QMediaPlayer(self)
+        self._features = PlaybackFeatures(self, playback_data_dir())
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.setInterval(6000)
+        self._undo_timer.timeout.connect(self._features.forget_undo)
+        self.statsReady.connect(self._receive_stats)
+        self.modeChanged.connect(lambda: self._features.save(force=False))
         self._audio = QAudioOutput(self)
         self._player.setAudioOutput(self._audio)
         self._player.positionChanged.connect(lambda _ms: self.positionChanged.emit())
+        self._player.positionChanged.connect(self._position_tick)
+        self._player.seekableChanged.connect(self._schedule_resume)
         self._player.durationChanged.connect(self._on_duration)
         self._player.playbackStateChanged.connect(self._on_play_state)
         self._player.mediaStatusChanged.connect(self._on_media_status)
@@ -947,9 +966,12 @@ class AppController(QObject):
 
     @Slot(str, result=str)
     def createPlaylist(self, name: str) -> str:
+        return self._create_playlist(name, [])
+
+    def _create_playlist(self, name, tracks):
         name = name.strip() or "Новый плейлист"
         playlist_id = f"{int(time.time() * 1000):x}"
-        self._playlists.insert(0, {"id": playlist_id, "name": name, "tracks": []})
+        self._playlists.insert(0, {"id": playlist_id, "name": name, "tracks": tracks})
         self._save_local_playlists()
         return playlist_id
 
@@ -1463,7 +1485,8 @@ class AppController(QObject):
 
     @Property(int, notify=positionChanged)
     def position(self) -> int:
-        return int(self._player.position())
+        pending = self._features.pending
+        return int(self._player.position() if pending is None else pending)
 
     @Property(int, notify=durationChanged)
     def duration(self) -> int:
@@ -1675,11 +1698,12 @@ class AppController(QObject):
     def playResult(self, row: int) -> None:
         self.playFrom("results", row)
 
-    def _play_at(self, row: int) -> None:
+    def _play_at(self, row: int, position: int = 0) -> None:
         if not 0 <= row < len(self._queue):
             return
         self._wave_feedback_end()
         self._prefetch.new_track()
+        generation = self._features.start(self._queue[row], position)
         self._current = row
         self._planned_next = None
         self._retried = None
@@ -1687,6 +1711,9 @@ class AppController(QObject):
         self._wants_play = True
         self._loading = True
         self._player.stop()
+        self._player.setSource(QUrl())
+        self._features.save()
+        self.positionChanged.emit()
         self.trackChanged.emit()
         self.likesChanged.emit()
         self.playStateChanged.emit()
@@ -1698,14 +1725,14 @@ class AppController(QObject):
         local = self._offline.path(result)
         if local is not None:  # скачан — играем файл, сеть не нужна
             QTimer.singleShot(
-                0, lambda r=row: self._on_resolved(r, QUrl.fromLocalFile(str(local)).toString())
+                0, lambda: self._on_resolved(generation, QUrl.fromLocalFile(str(local)).toString())
             )
             return
         self._run(
             sources.resolve,
             (result, self._token, self._proxy),
-            lambda url, r=row: self._on_resolved(r, url),
-            self._on_resolve_failed,
+            lambda url: self._on_resolved(generation, url),
+            lambda text: self._on_resolve_failed(text) if generation == self._features.generation else None,
         )
 
     def _load_palette(self, result: Result) -> None:
@@ -1721,8 +1748,9 @@ class AppController(QObject):
 
         self._run(work, (), done, lambda _: None)
 
-    def _on_resolved(self, row: int, url: str) -> None:
-        if row != self._current:
+    def _on_resolved(self, generation: int, url: str) -> None:
+        row = self._current
+        if generation != self._features.generation or row < 0:
             return  # пока искали ссылку, выбрали другой трек
         self._loading = False
         self._set_status("")
@@ -1736,6 +1764,7 @@ class AppController(QObject):
             self._proxy.stop_buffering()  # файл с телефона или HLS: буфер не нужен
         self._player.setSource(QUrl(url))
         self._player.play()
+        self._schedule_resume()
 
     def _prefetch_tick(self, position: int) -> None:
         if self._loading or not self._is_playing() or self._repeat == REPEAT_ONE:
@@ -1808,12 +1837,12 @@ class AppController(QObject):
             return
         self._retried = track
         sources.forget_link(track)
-        row, position = self._current, self._player.position()
+        generation, position = self._features.generation, self.position
         self._loading = True
         self.playStateChanged.emit()
 
         def done(url: str) -> None:
-            if row != self._current:
+            if generation != self._features.generation:
                 return
             self._loading = False
             self._player.setSource(QUrl(url))
@@ -1823,7 +1852,7 @@ class AppController(QObject):
             self.playStateChanged.emit()
 
         def failed(_text: str) -> None:
-            if row == self._current:
+            if generation == self._features.generation:
                 self._on_resolve_failed(f"Ошибка плеера: {text}")
 
         self._run(
@@ -1893,10 +1922,14 @@ class AppController(QObject):
         if self._is_playing():
             self._wants_play = False
             self._player.pause()
+        elif self._loading and self._wants_play:
+            self._features.start(None, self.position)
+            self._clear_playback()
+            self.checkpoint()
         elif self._track() is None:
             return
         elif self._player.source().isEmpty():
-            self._play_at(self._current)
+            self._play_at(self._current, self.position)
         else:
             self._wants_play = True
             self._player.play()
@@ -1911,15 +1944,19 @@ class AppController(QObject):
     @Slot()
     def previous(self) -> None:
         # Как в плеерах: больше 3 с от начала — к началу этого же трека.
-        if self._player.position() > 3000:
-            self._player.setPosition(0)
-            self._sync_controls()
+        if self.position > 3000:
+            self.seek(0)
         elif self._current > 0:
             self._play_at(self._current - 1)
 
     @Slot(int)
     def seek(self, ms: int) -> None:
-        self._player.setPosition(max(0, ms))
+        self._features.clock.reset_position()
+        if self._features.pending is not None:
+            self._features.pending = max(0, ms)
+            self.positionChanged.emit()
+        else:
+            self._player.setPosition(max(0, ms))
         self._sync_controls()
 
     @Slot()
@@ -1938,8 +1975,46 @@ class AppController(QObject):
     def _is_playing(self) -> bool:
         return self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
 
+    def _position_tick(self, ms: int) -> None:
+        self._features.sample(ms, self._is_playing())
+        if self._is_playing():
+            self._features.save(force=False)
+
+    def _schedule_resume(self, *_):
+        if self._features.pending is not None and self._is_playing():
+            # Android и FFmpeg могут сбросить раннюю перемотку при запуске.
+            QTimer.singleShot(0, self, self._resume_seek)
+
+    def _resume_seek(self):
+        pos = self._features.pending
+        if pos is None or self._player.source().isEmpty() or not self._is_playing():
+            return
+        if pos and not self._player.isSeekable():
+            if self._player.mediaStatus() != QMediaPlayer.MediaStatus.BufferedMedia:
+                return
+            self._flash("Поток не поддерживает перемотку")
+            pos = 0
+        self._features.pending = None
+        if pos:
+            self._player.setPosition(pos)
+        self.positionChanged.emit()
+
+    def _clear_playback(self):
+        self._wants_play = self._loading = False
+        self._player.stop()
+        self._player.setSource(QUrl())
+        self.positionChanged.emit()
+        self.durationChanged.emit()
+        self.playStateChanged.emit()
+        if self._track() is None:
+            self._controls.release()
+
     def _on_play_state(self, *_: object) -> None:
         self._prefetch.playing(self._is_playing())
+        self._schedule_resume()
+        self._features.sample(self._player.position(), self._is_playing())
+        if self._player.playbackState() == QMediaPlayer.PlaybackState.PausedState:
+            self._features.checkpoint()
         self.playStateChanged.emit()
         self._sync_controls()
 
@@ -1948,6 +2023,7 @@ class AppController(QObject):
         self._sync_controls()
 
     def _on_media_status(self, status: QMediaPlayer.MediaStatus) -> None:
+        self._schedule_resume()
         if status == QMediaPlayer.MediaStatus.BufferedMedia and self._stream_retries:
             if self._status.startswith("Нет сети"):
                 self._set_status("")  # сеть вернулась, играем дальше
@@ -2032,6 +2108,52 @@ class AppController(QObject):
             elif command >= SEEK_BASE:
                 self.seek(command - SEEK_BASE)
 
+    @Slot()
+    def checkpoint(self):
+        self._features.checkpoint()
+
+    @Slot(str, int)
+    def editQueue(self, action, row):
+        self._features.change_queue(action, row)
+        if self.queueUndoAvailable:
+            self._undo_timer.start()
+
+    @Slot()
+    def undoQueue(self):
+        self._features.undo_removal()
+
+    @Property(bool, notify=queueEditChanged)
+    def queueUndoAvailable(self):
+        return self._features.undo is not None
+
+    @Slot(str)
+    def saveQueuePlaylist(self, name):
+        if self._queue:
+            self._create_playlist(name, list(self._queue))
+
+    @Property("QVariantMap", notify=statsChanged)
+    def statsReport(self):
+        return self._features.report
+
+    @Slot(int)
+    def requestStats(self, days):
+        self._features.request(days)
+
+    @Slot(int, object)
+    def _receive_stats(self, request, report):
+        if request == self._features.report_id and report != self._features.report:
+            self._features.report = report
+            self.statsChanged.emit()
+
+    @Slot()
+    def clearStats(self):
+        self._features.clear_stats()
+
+    @Slot(int)
+    def playStatsTrack(self, row):
+        self._features.play_top(row)
+
     def shutdown(self) -> None:
+        self._features.close()
         self._controls.release()
         self._proxy.close()

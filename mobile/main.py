@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Material")
 # залипал. Отдаём GIL чаще: замер на компьютере — пик паузы 133 → 37 мс.
 sys.setswitchinterval(0.001)
 
-from PySide6.QtCore import QStandardPaths, QTimer, QUrl  # noqa: E402
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
@@ -83,6 +83,9 @@ def main() -> None:
 
     window.frameSwapped.connect(first_frame)
     QTimer.singleShot(5000, controller.uiReady)  # на случай, если кадра не дождались
+    app.applicationStateChanged.connect(
+        lambda state: controller.checkpoint() if state != Qt.ApplicationState.ApplicationActive else None
+    )
     app.aboutToQuit.connect(controller.shutdown)
     sys.exit(app.exec())
 

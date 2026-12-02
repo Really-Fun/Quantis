@@ -72,6 +72,7 @@ def set_youtube_proxy(text: str) -> str:
             _youtube_proxy = value
             # Незавершённые запросы сохранят ответ только в старом словаре.
             _streams = {}
+            youtube_limit.success()  # другой адрес — прежнее ограничение не о нём
     return value
 
 

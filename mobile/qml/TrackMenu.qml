@@ -24,6 +24,17 @@ Menu {
         border.color: theme.stroke
     }
 
+    component QueueAction: MenuItem {
+        property string queueAction
+        visible: menu.listName === "queue"
+        height: visible ? theme.touch : 0
+        Accessible.name: text
+        onTriggered: app.editQueue(queueAction, menu.trackIndex)
+    }
+    QueueAction { text: "Переместить выше"; queueAction: "up"; enabled: menu.trackIndex > 0 }
+    QueueAction { text: "Переместить ниже"; queueAction: "down"; enabled: menu.trackIndex + 1 < app.queue.count }
+    QueueAction { text: "Убрать из очереди"; queueAction: "remove" }
+
     MenuItem {
         text: "Играть следующим"
         icon.source: "icons/play-next.svg"

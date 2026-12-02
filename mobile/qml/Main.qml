@@ -123,6 +123,7 @@ ApplicationWindow {
         z: 1 // открывается поверх плеера
         width: window.width
         height: window.height * 0.72
+        topPadding: window.sheetTop
         bottomPadding: window.sheetBottom
     }
 

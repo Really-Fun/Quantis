@@ -33,7 +33,9 @@ Dialog {
     onOpened: if (mode !== "delete") field.forceActiveFocus()
 
     function accept_() {
-        if (mode === "create") {
+        if (mode === "create" && pendingList === "queue" && pendingRow === -1) {
+            app.saveQueuePlaylist(field.text)
+        } else if (mode === "create") {
             var id = app.createPlaylist(field.text)
             if (pendingList !== "" && pendingRow >= 0)
                 app.addToPlaylistFrom(pendingList, pendingRow, id)
@@ -53,6 +55,7 @@ Dialog {
             visible: dialog.mode !== "delete"
             Layout.fillWidth: true
             placeholderText: "Название"
+            Accessible.name: "Название плейлиста"
             onAccepted: dialog.accept_()
         }
         Text {
@@ -67,10 +70,10 @@ Dialog {
         RowLayout {
             Layout.alignment: Qt.AlignRight
             spacing: 8
-            PillButton { text: "Отмена"; variant: "text"; compact: true; onClicked: dialog.close() }
+            PillButton { text: "Отмена"; variant: "text"; compact: true; implicitHeight: theme.touch; onClicked: dialog.close() }
             PillButton {
                 text: dialog.mode === "create" ? "Создать" : dialog.mode === "rename" ? "Сохранить" : "Удалить"
-                compact: true
+                compact: true; implicitHeight: theme.touch
                 onClicked: dialog.accept_()
             }
         }

@@ -15,6 +15,15 @@ StackView {
         if (stack.depth === 1)
             stack.push(accountPage)
     }
+    function openStats() {
+        if (stack.depth === 1)
+            stack.push(statsPage)
+    }
+    Component {
+        id: statsPage
+        StatsPage { onBack: stack.pop() }
+    }
+
     function openLiked() {
         if (stack.depth === 1)
             stack.push(likedPage)
@@ -270,6 +279,12 @@ StackView {
                     : stack.tracksLabel(app.downloaded.count)
                       + (app.downloaded.count > 0 ? " · " + app.offlineSize : "")
                 onClicked: stack.push(downloadedPage)
+            }
+            LibraryRow {
+                iconName: "music"
+                caption: "Твоя статистика"
+                hint: "Время прослушивания и любимые исполнители"
+                onClicked: stack.openStats()
             }
             SectionLabel { text: "Мои плейлисты" }
             Repeater {
