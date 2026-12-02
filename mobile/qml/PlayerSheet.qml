@@ -267,6 +267,13 @@ Drawer {
             }
             Item { Layout.fillWidth: true }
             IconButton {
+                iconName: "radio"
+                label: "Радио по треку"
+                visible: app.trackSource === "youtube"
+                enabled: !app.waveLoading
+                onClicked: app.startRadio()
+            }
+            IconButton {
                 iconName: "lyrics"
                 label: "Текст песни"
                 onClicked: lyricsSheet.open()

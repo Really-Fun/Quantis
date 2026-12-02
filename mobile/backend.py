@@ -22,6 +22,8 @@ import lyrics
 import net_proxy
 import offline
 import sources
+import wave_mixer
+import youtube_recs
 from android_media import (
     LIKE,
     NEXT,
@@ -81,6 +83,9 @@ QUERIES_LIMIT = 8
 STREAM_RETRIES = 5  # повторов после обрыва сети, пока буфер прокси ждёт её
 STREAM_RETRY_MS = 2000
 EARLY_END_MS = 5000  # «конец» раньше длины трека на столько — это обрыв
+WAVE_RECENT_KEY = "wave/recent"
+RECS_HIDDEN_KEY = "youtube/hidden"
+RECS_RETRY_S = 300  # не удалось — сама пробует не чаще раза в 5 минут
 SEARCH_CACHE_S = 300  # повтор того же запроса за 5 минут — без сети
 SEARCH_CACHE_LIMIT = 30
 REPEAT_OFF, REPEAT_ALL, REPEAT_ONE = 0, 1, 2
@@ -323,6 +328,7 @@ class AppController(QObject):
     motionChanged = Signal()
     youtubeProxyChanged = Signal()
     queueEditChanged = Signal()
+    recsChanged = Signal()
     statsChanged = Signal()
     statsReady = Signal(int, object)
 
@@ -406,7 +412,18 @@ class AppController(QObject):
         # Очередь для экрана «Очередь» — та же, что играет.
         self._queue_model = TrackModel(self)
         # «Моя волна»: сессия, имя волны и признак, что очередь — волна.
-        self._wave: wave.WaveSession | None = None
+        # Волна Яндекса или радио YouTube (youtube_recs.YoutubeRadio).
+        self._wave: wave.WaveSession | youtube_recs.YoutubeRadio | None = None
+        self._wave_request = 0
+        self._wave_seeds = ""
+        self._wave_recent = [
+            s for s in self._load_strings(WAVE_RECENT_KEY) if wave_mixer.parse(s)
+        ]
+        self._recs = TrackModel(self)
+        self._recs_state = ""
+        self._recs_at = -RECS_RETRY_S
+        self._recs_hidden = self._load_strings(RECS_HIDDEN_KEY)
+        self._recs_undo: tuple[str, list[Result]] | None = None
         self._wave_name = ""
         self._wave_loading = False
         self._controls_cover_job = ""  # обложка для плашки, которую уже качаем
@@ -755,6 +772,7 @@ class AppController(QObject):
             "downloaded": self._downloaded,
             "playlist": self._playlist_model,
             "homeChart": self._home_chart,
+            "youtubeRecs": self._recs,
         }.get(name) or (
             self._collections[name].tracks if name in self._collections else None
         )
@@ -1096,6 +1114,13 @@ class AppController(QObject):
         self._run(sources.yandex_chart, (token,), chart_done, failed)
         self._run(sources.yandex_new_releases, (token,), releases_done, failed)
 
+    def _load_strings(self, key: str) -> list[str]:
+        try:
+            raw = json.loads(str(self._settings.value(key, "[]") or "[]"))
+        except (TypeError, ValueError):
+            return []
+        return [s for s in raw if isinstance(s, str)] if isinstance(raw, list) else []
+
     def _load_json(self, key: str) -> list[dict]:
         try:
             raw = json.loads(str(self._settings.value(key, "[]") or "[]"))
@@ -1238,29 +1263,212 @@ class AppController(QObject):
             return
         session = wave.WaveSession(self._token)
         seed_tuple = tuple(x for x in seeds.split(",") if x) or wave.MY_WAVE.seeds
+        self._begin_wave(
+            session,
+            lambda: (session.start(seed_tuple), seeds),
+            lambda _actual: name or wave.MY_WAVE.name,
+        )
+
+    @Slot(str)
+    def startMix(self, text: str) -> None:
+        """Сочетание из таблицы «Моей волны» (wave_mixer)."""
+        if not self._token:
+            self._set_status("Моя волна — из Яндекс Музыки: войди в аккаунт в «Медиатеке»")
+            return
+        seeds = wave_mixer.parse(text)
+        session = wave.WaveSession(self._token)
+
+        def work():
+            tracks, actual = wave_mixer.start(session, seeds)
+            return tracks, ",".join(actual)
+
+        def named(actual: str) -> str:
+            got = wave_mixer.title(wave_mixer.parse(actual))
+            if actual != ",".join(seeds):
+                self._flash(f"Такого сочетания у Яндекса нет — играет «{got}»")
+            self._wave_recent = wave_mixer.remember(
+                self._wave_recent, wave_mixer.parse(actual)
+            )
+            self._settings.setValue(WAVE_RECENT_KEY, json.dumps(self._wave_recent))
+            return got
+
+        self._begin_wave(session, work, named)
+
+    def _begin_wave(self, session, work, named) -> None:
+        """Общий запуск волны и радио: ответ на прежний запуск не применяется."""
+        self._wave_request += 1
+        request = self._wave_request
         self._wave_loading = True
+        self._set_status("")
         self.waveChanged.emit()
 
-        def done(tracks: list[Result]) -> None:
+        def done(answer) -> None:
+            if request != self._wave_request:
+                return  # уже включили другое
+            tracks, actual = answer
+            self._wave_feedback_end()  # отзыв о прежнем треке — прежней волне
             self._wave = session
-            self._wave_name = name or wave.MY_WAVE.name
+            self._wave_more_pending = False
+            self._wave_seeds = actual
+            self._wave_name = named(actual)
             self._wave_loading = False
             self.waveChanged.emit()
             self._set_queue(tracks)
             self._play_at(0)
 
         def failed(text: str) -> None:
+            if request != self._wave_request:
+                return
             self._wave_loading = False
             self.waveChanged.emit()
             self._set_status(text)
 
-        self._run(session.start, (seed_tuple,), done, failed)
+        self._run(work, (), done, failed)
 
     def _stop_wave(self) -> None:
-        if self._wave is not None:
+        self._wave_request += 1  # волна, которая ещё запускается, тоже не нужна
+        self._started_at = None  # отзыв о его треке новой волне не уйдёт
+        if self._wave is not None or self._wave_loading:
             self._wave = None
-            self._wave_name = ""
+            self._wave_name = self._wave_seeds = ""
+            self._wave_loading = False
             self.waveChanged.emit()
+
+    @Property("QVariantMap", constant=True)
+    def waveCatalog(self) -> dict:
+        return wave_mixer.catalog()
+
+    @Property(str, notify=waveChanged)
+    def waveSeeds(self) -> str:
+        return self._wave_seeds
+
+    @Property("QVariantList", notify=waveChanged)
+    def waveRecent(self) -> list[dict]:
+        return [
+            {"seeds": s, "name": wave_mixer.title(wave_mixer.parse(s))}
+            for s in self._wave_recent
+        ]
+
+    @Slot(str, result=str)
+    def waveTitle(self, text: str) -> str:
+        return wave_mixer.title(wave_mixer.parse(text))
+
+    # --- YouTube: радио и рекомендации --------------------------------------
+
+    def _start_radio(self, track: Result | None) -> None:
+        if track is None or track.source != YOUTUBE:
+            return
+        radio = youtube_recs.YoutubeRadio(track)
+        self._begin_wave(
+            radio, lambda: (radio.start(), ""), lambda _actual: f"Радио · {track.title}"
+        )
+
+    @Slot(str, int)
+    def startRadioFrom(self, name: str, row: int) -> None:
+        self._start_radio(self._item(name, row))
+
+    @Slot()
+    def startRadio(self) -> None:
+        self._start_radio(self._track())
+
+    @Slot(str, int, result=bool)
+    def canRadioFrom(self, name: str, row: int) -> bool:
+        item = self._item(name, row)
+        return item is not None and item.source == YOUTUBE
+
+    @Property(QObject, constant=True)
+    def youtubeRecs(self) -> TrackModel:
+        return self._recs
+
+    @Property(str, notify=recsChanged)
+    def youtubeRecsState(self) -> str:
+        """"", loading, empty (нет истории YouTube) или текст ошибки."""
+        return self._recs_state
+
+    @Property(bool, notify=recsChanged)
+    def recsUndoAvailable(self) -> bool:
+        return bool(self._recs_undo)
+
+    def _set_recs_state(self, state: str) -> None:
+        self._recs_state = state
+        self.recsChanged.emit()
+
+    def _visible_recs(self, items: list[Result]) -> list[Result]:
+        return [r for r in items if r.track_id not in self._recs_hidden]
+
+    @Slot(bool)
+    def refreshRecs(self, force: bool) -> None:
+        """Подборка: сразу из кэша, из сети — раз в 6 часов или кнопкой."""
+        if not self._ui_ready:
+            self._when_ready(lambda: self.refreshRecs(force))
+            return
+        if self._recs_state == "loading":
+            return
+        if not force and time.monotonic() - self._recs_at < RECS_RETRY_S:
+            return
+        self._recs_at = time.monotonic()
+        recent, liked = self._history.items(), self._liked.items()
+        shown = bool(self._recs.count)
+        hidden = set(self._recs_hidden)
+        self._set_recs_state("loading")
+
+        def work():
+            path = art.cache_root() / "youtube_recs.json"
+            cached, age = youtube_recs.load_cache(path)
+            if cached and not force and age < youtube_recs.CACHE_S:
+                return cached, ""
+            try:
+                top = self._features.top_tracks()
+                seeds = youtube_recs.pick_seeds(recent, top, liked)
+                if not seeds:
+                    return [], "empty"
+                items = youtube_recs.build(seeds, recent, hidden)
+            except Exception as exc:
+                traceback.print_exc()
+                return cached, _search_error(str(exc), YOUTUBE).replace(
+                    "Поиск не удался", "Рекомендации не загрузились"
+                )
+            if not items:
+                return cached, "" if cached else "Пока нечего посоветовать"
+            youtube_recs.save_cache(path, items)
+            return items, ""
+
+        def done(answer) -> None:
+            items, state = answer
+            if items or not shown:
+                self._recs.set_items(self._visible_recs(items))
+            self._set_recs_state(state)
+
+        self._run(work, (), done, self._set_recs_state)
+
+    @Slot(int)
+    def hideRec(self, row: int) -> None:
+        item = self._item("youtubeRecs", row)
+        if item is None:
+            return
+        self._recs_undo = item.track_id, self._recs.items()
+        self._recs_hidden = [*self._recs_hidden, item.track_id][-500:]
+        self._settings.setValue(RECS_HIDDEN_KEY, json.dumps(self._recs_hidden))
+        self._recs.set_items(self._visible_recs(self._recs.items()))
+        self.recsChanged.emit()
+        undo = self._recs_undo
+        QTimer.singleShot(6000, self, lambda: self._forget_rec_undo(undo))
+
+    def _forget_rec_undo(self, undo) -> None:
+        if self._recs_undo is undo:
+            self._recs_undo = None
+            self.recsChanged.emit()
+
+    @Slot()
+    def undoHideRec(self) -> None:
+        if not self._recs_undo:
+            return
+        track_id, items = self._recs_undo
+        self._recs_undo = None
+        self._recs_hidden = [i for i in self._recs_hidden if i != track_id]
+        self._settings.setValue(RECS_HIDDEN_KEY, json.dumps(self._recs_hidden))
+        self._recs.set_items(self._visible_recs(items))
+        self.recsChanged.emit()
 
     def _wave_feedback_end(self) -> None:
         """Яндексу — дослушали трек или пропустили (по позиции)."""
@@ -1286,12 +1494,15 @@ class AppController(QObject):
         session = self._wave
 
         def done(tracks: list[Result]) -> None:
+            if session is not self._wave:
+                return
             self._wave_more_pending = False
-            if session is self._wave and tracks:
+            if tracks:
                 self._set_queue([*self._queue, *tracks])
 
         def failed(_text: str) -> None:
-            self._wave_more_pending = False
+            if session is self._wave:
+                self._wave_more_pending = False
 
         self._run(session.more, (list(self._queue),), done, failed)
 

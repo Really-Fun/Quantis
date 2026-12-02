@@ -36,9 +36,15 @@ Flickable {
             app.refreshHome()
             app.refreshYandexLibrary()
         }
+        app.refreshRecs(false)
     }
     Component.onCompleted: refreshData()
     onVisibleChanged: if (visible) refreshData()
+
+    Component {
+        id: wavePage
+        WaveMixerPage {}
+    }
 
     contentHeight: column.implicitHeight + 32
     // Только вертикаль: без contentWidth ширину считали по детям, и шире
@@ -205,6 +211,12 @@ Flickable {
                     implicitWidth: 28; implicitHeight: 28
                     running: app.waveLoading
                     visible: running
+                }
+                PillButton {
+                    text: "Все настроения"
+                    variant: "text"
+                    Layout.rightMargin: -14
+                    onClicked: page.StackView.view.push(wavePage)
                 }
             }
             ListView {
@@ -397,6 +409,68 @@ Flickable {
             model: app.loggedIn ? app.homeReleases : []
             loading: app.loggedIn && app.homeLoading
             onPicked: function (item) { page.open("album", item.id, item.title) }
+        }
+
+        // Рекомендации YouTube по тому, что слушал: вход не нужен.
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: theme.gutter
+                Layout.rightMargin: theme.gutter - 12
+                Text {
+                    Layout.fillWidth: true
+                    text: "Рекомендации YouTube"
+                    color: theme.text
+                    font.family: theme.display
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                BusyIndicator {
+                    implicitWidth: 28; implicitHeight: 28
+                    running: app.youtubeRecsState === "loading"
+                    visible: running
+                }
+                IconButton {
+                    iconName: "repeat"
+                    label: "Обновить рекомендации"
+                    enabled: app.youtubeRecsState !== "loading"
+                    onClicked: app.refreshRecs(true)
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: theme.gutter
+                Layout.rightMargin: theme.gutter
+                visible: text.length > 0
+                text: app.youtubeRecsState === "loading" ? ""
+                    : app.youtubeRecsState === "empty"
+                      ? "Послушай что-нибудь с YouTube — и здесь появится похожее."
+                      : app.youtubeRecsState
+                color: theme.textDim
+                wrapMode: Text.WordWrap
+                font.family: theme.ui
+                font.pixelSize: 14
+            }
+            Repeater {
+                model: app.youtubeRecs
+                delegate: TrackRow {
+                    listName: "youtubeRecs"
+                    visible: index < 8
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? 72 : 0
+                    current: app.hasTrack && title === app.title && artist === app.artist
+                }
+            }
+            PillButton {
+                Layout.leftMargin: theme.gutter
+                visible: app.recsUndoAvailable
+                text: "Скрыто. Вернуть"
+                variant: "outlined"
+                onClicked: app.undoHideRec()
+            }
         }
 
         // Недавние запросы: касание повторяет поиск.

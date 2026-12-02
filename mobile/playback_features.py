@@ -129,6 +129,13 @@ class PlaybackFeatures:
 
         self._submit(query)
 
+    def top_tracks(self):
+        """Частые треки за месяц; зовётся из рабочего потока."""
+        return [
+            Result(**{k: v for k, v in t.items() if k != "count"})
+            for t in self.db.report(30)["tracks"]
+        ]
+
     def clear_stats(self):
         self.reset_listen(self.song)
         self._submit(self.db.clear)

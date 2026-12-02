@@ -22,6 +22,10 @@ _QUEUE_SIZE = 5  # последние треки как контекст для 
 _FINISH_SLACK = 5.0  # до конца меньше — дослушал, а не пропустил
 
 
+class EmptyWaveError(RuntimeError):
+    """Яндекс принял сиды, но треков не дал."""
+
+
 @dataclass(frozen=True)
 class Mood:
     name: str
@@ -106,7 +110,7 @@ class WaveSession:
         result = self._new(seeds, [])
         tracks = self._tracks(result.get("sequence"))
         if not tracks:
-            raise RuntimeError(
+            raise EmptyWaveError(
                 "Моя волна не вернула треков — попробуй другое настроение"
             )
         self.seeds = seeds
@@ -117,7 +121,8 @@ class WaveSession:
 
     def more(self, played: list[Result]) -> list[Result]:
         """Следующая порция треков; протухшая сессия открывается заново."""
-        queue = [self._full_id(r) for r in played[-_QUEUE_SIZE:]]
+        yandex = [r for r in played if r.source == sources.YANDEX]
+        queue = [self._full_id(r) for r in yandex[-_QUEUE_SIZE:]]
         result: dict[str, Any] = {}
         if self._session:
             try:
@@ -135,9 +140,13 @@ class WaveSession:
         return self._tracks(result.get("sequence"))
 
     def started(self, result: Result) -> None:
+        if result.source != sources.YANDEX:
+            return  # в очередь волны добавили чужой трек: Яндексу о нём не сообщаем
         self._feedback({"type": "trackStarted", "trackId": self._full_id(result)})
 
     def finished(self, result: Result, played_s: float, total_s: float) -> None:
+        if result.source != sources.YANDEX:
+            return
         skipped = bool(total_s) and played_s < total_s - _FINISH_SLACK
         self._feedback(
             {

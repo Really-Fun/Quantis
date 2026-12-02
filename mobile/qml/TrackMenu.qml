@@ -14,7 +14,11 @@ Menu {
 
     // 0 — не скачан, 1 — качается, 2 — скачан; пересчёт при открытии меню.
     property int downloadState: 0
-    onAboutToShow: downloadState = app.downloadStateFrom(listName, trackIndex)
+    property bool canRadio: false
+    onAboutToShow: {
+        downloadState = app.downloadStateFrom(listName, trackIndex)
+        canRadio = app.canRadioFrom(listName, trackIndex)
+    }
 
     Material.background: theme.surfaceHigh
     background: Rectangle {
@@ -39,6 +43,20 @@ Menu {
         text: "Играть следующим"
         icon.source: "icons/play-next.svg"
         onTriggered: app.playNextFrom(menu.listName, menu.trackIndex)
+    }
+    MenuItem {
+        text: "Радио по треку"
+        icon.source: "icons/radio.svg"
+        visible: menu.canRadio
+        height: visible ? implicitHeight : 0
+        onTriggered: app.startRadioFrom(menu.listName, menu.trackIndex)
+    }
+    MenuItem {
+        text: "Не рекомендовать"
+        icon.source: "icons/x.svg"
+        visible: menu.listName === "youtubeRecs"
+        height: visible ? implicitHeight : 0
+        onTriggered: app.hideRec(menu.trackIndex)
     }
     MenuItem {
         text: "В конец очереди"

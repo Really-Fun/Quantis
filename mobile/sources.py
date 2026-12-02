@@ -64,6 +64,10 @@ youtube_limit = Cooldown()
 _youtube_proxy = ""
 
 
+def youtube_proxy() -> str:
+    return _youtube_proxy
+
+
 def set_youtube_proxy(text: str) -> str:
     global _youtube_proxy, _streams
     value = net_proxy.normalize_proxy(text)
