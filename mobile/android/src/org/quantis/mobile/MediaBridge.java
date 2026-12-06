@@ -599,12 +599,23 @@ public final class MediaBridge {
                     .setMediaSession(session.getSessionToken())
                     .setShowActionsInCompactView(1, 2, 3));
         }
-        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-        if (launch != null) {
-            builder.setContentIntent(PendingIntent.getActivity(
-                    ctx, 0, launch, PendingIntent.FLAG_IMMUTABLE));
+        PendingIntent openApp = launchPendingIntent(ctx, 0);
+        if (openApp != null) {
+            builder.setContentIntent(openApp);
         }
         return builder.build();
+    }
+
+    static PendingIntent launchPendingIntent(Context ctx, int requestCode) {
+        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+        if (launch == null) {
+            return null;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        return PendingIntent.getActivity(
+                ctx, requestCode, launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     static PendingIntent commandPendingIntent(Context ctx, long command) {

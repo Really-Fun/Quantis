@@ -134,25 +134,41 @@ ApplicationWindow {
         z: 2
     }
 
-    LyricsSheet {
+    Loader {
         id: lyricsSheet
-        objectName: "lyricsSheet"
-        z: 1
-        width: window.width
-        height: window.height * 0.86
-        bottomPadding: window.sheetBottom
-        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
+        active: false
+        readonly property bool opened: item !== null && item.opened
+        function open() { active = true; if (item) item.open() }
+        function close() { if (item) item.close() }
+        sourceComponent: Component {
+            LyricsSheet {
+                objectName: "lyricsSheet"
+                z: 1
+                width: window.width
+                height: window.height * 0.86
+                bottomPadding: window.sheetBottom
+                onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
+            }
+        }
     }
 
-    EqualizerSheet {
+    Loader {
         id: equalizerSheet
-        objectName: "equalizerSheet"
-        z: 1
-        width: window.width
-        height: window.height
-        topPadding: window.sheetTop
-        bottomPadding: window.sheetBottom
-        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
+        active: false
+        readonly property bool opened: item !== null && item.opened
+        function open() { active = true; if (item) item.open() }
+        function close() { if (item) item.close() }
+        sourceComponent: Component {
+            EqualizerSheet {
+                objectName: "equalizerSheet"
+                z: 1
+                width: window.width
+                height: window.height
+                topPadding: window.sheetTop
+                bottomPadding: window.sheetBottom
+                onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
+            }
+        }
     }
 
     PlayerSheet {

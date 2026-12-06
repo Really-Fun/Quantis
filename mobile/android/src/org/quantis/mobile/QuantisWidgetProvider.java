@@ -164,10 +164,7 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
                 : scaledCover(cover, 480);
         boolean hasTrack = title != null && !title.isEmpty();
         boolean hasPrevNext = style != STYLE_COVER_2X2;
-        Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
-        PendingIntent openApp = launch == null
-                ? null
-                : PendingIntent.getActivity(ctx, 100, launch, PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent openApp = MediaBridge.launchPendingIntent(ctx, 100);
 
         for (int id : ids) {
             RemoteViews views = new RemoteViews(ctx.getPackageName(), layoutId);
