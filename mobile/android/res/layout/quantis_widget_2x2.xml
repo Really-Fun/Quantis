@@ -1,69 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Компактный неоновый виджет 2x2 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Вариант A: Обложка на весь фон (2x2), мягкое затемнение снизу, текст и белая Play -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/quantis_widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
+    android:background="@drawable/quantis_widget_bg">
+
+    <ImageView
+        android:id="@+id/widget_cover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Обложка"
+        android:scaleType="centerCrop" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription=""
+        android:src="@drawable/quantis_widget_scrim" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <ImageView
-            android:id="@+id/widget_cover"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:background="@drawable/quantis_widget_cover_bg"
-            android:contentDescription="Обложка"
-            android:scaleType="centerInside"
-            android:src="@drawable/quantis_stat" />
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="14dp">
 
         <TextView
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:letterSpacing="0.16"
+            android:text="QUANTIS"
+            android:textColor="#99FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <ImageButton
-            android:id="@+id/widget_play"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:background="@drawable/quantis_widget_play_bg"
-            android:contentDescription="Играть или пауза"
-            android:padding="11dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/quantis_w_play" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="bottom"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Quantis"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_artist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="Нажми, чтобы открыть"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/widget_play"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/quantis_widget_play_bg"
+                android:contentDescription="Играть или пауза"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/quantis_w_play" />
+        </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
-
-    <TextView
-        android:id="@+id/widget_title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="QUANTIS"
-        android:textColor="#F8FAFC"
-        android:textSize="15sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/widget_artist"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="Нажми, чтобы открыть"
-        android:textColor="#A5B4CF"
-        android:textSize="12sp" />
-
-</LinearLayout>
+</FrameLayout>

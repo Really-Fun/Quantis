@@ -21,7 +21,7 @@
         <receiver
             android:name="org.quantis.mobile.QuantisWidgetProvider"
             android:exported="true"
-            android:label="Quantis · Неон 2×2">
+            android:label="Quantis · Обложка">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -32,7 +32,7 @@
         <receiver
             android:name="org.quantis.mobile.QuantisWidgetWideProvider"
             android:exported="true"
-            android:label="Quantis · Плеер 3×2">
+            android:label="Quantis · Аврора">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

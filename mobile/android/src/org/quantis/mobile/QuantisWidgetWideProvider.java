@@ -1,9 +1,9 @@
 package org.quantis.mobile;
 
-/** Широкий неоновый виджет-плеер Quantis 3x2 с кнопками переключения треков. */
+/** Виджет Quantis (Вариант B — Тёмное стекло + Аврора, 3x2 с кнопками). */
 public final class QuantisWidgetWideProvider extends QuantisWidgetProvider {
     @Override
-    protected boolean defaultWide() {
+    protected boolean isAuroraStyle() {
         return true;
     }
 }

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Симметричная пауза в 24x24 -->
+<!-- Тёмная пауза для белой круглой кнопки -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M7.2,5.5h2.4a1.2,1.2 0 0,1 1.2,1.2v10.6a1.2,1.2 0 0,1 -1.2,1.2H7.2a1.2,1.2 0 0,1 -1.2,-1.2V6.7a1.2,1.2 0 0,1 1.2,-1.2zM14.4,5.5h2.4a1.2,1.2 0 0,1 1.2,1.2v10.6a1.2,1.2 0 0,1 -1.2,1.2h-2.4a1.2,1.2 0 0,1 -1.2,-1.2V6.7a1.2,1.2 0 0,1 1.2,-1.2z" />
+        android:fillColor="#0B0D12"
+        android:pathData="M7.5,6.0h2.2a1.1,1.1 0 0,1 1.1,1.1v9.8a1.1,1.1 0 0,1 -1.1,1.1H7.5a1.1,1.1 0 0,1 -1.1,-1.1V7.1a1.1,1.1 0 0,1 1.1,-1.1zM14.3,6.0h2.2a1.1,1.1 0 0,1 1.1,1.1v9.8a1.1,1.1 0 0,1 -1.1,1.1h-2.2a1.1,1.1 0 0,1 -1.1,-1.1V7.1a1.1,1.1 0 0,1 1.1,-1.1z" />
 </vector>
