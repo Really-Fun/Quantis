@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Оптически центрированный треугольник Play в 24x24 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -6,5 +7,5 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M8.5,5.14a1.2,1.2 0 0,1 1.84,-1.02l10.2,6.86a1.2,1.2 0 0,1 0,2.04l-10.2,6.86A1.2,1.2 0 0,1 8.5,18.86V5.14z" />
+        android:pathData="M8.5,6.2a1.1,1.1 0 0,1 1.68,-0.94l8.9,5.8a1.1,1.1 0 0,1 0,1.88l-8.9,5.8A1.1,1.1 0 0,1 8.5,17.8V6.2z" />
 </vector>
