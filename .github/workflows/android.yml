@@ -118,19 +118,27 @@ jobs:
           test -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 
       # buildozer 1.6.0 нормализует «38.0.0-rc1» в «38.0.0rc1» (PEP 440) и не
-      # находит пакет в sdkmanager, падая на поиске aidl. Ставим стабильный
-      # build-tools заранее — тогда _check_aidl и apksigner находят его сами.
-      - name: Android SDK build-tools
+      # находит пакет в sdkmanager, падая на поиске aidl. А если папка
+      # $CACHE/android-sdk уже существует, buildozer ждёт $SDK/tools/bin/sdkmanager.
+      # Готовим SDK с tools/bin/sdkmanager и стабильным build-tools;35.0.0 заранее.
+      - name: Android SDK tools and build-tools
         run: |
           SDK="$CACHE/android-sdk"
-          if [ ! -x "$SDK/build-tools/35.0.0/aidl" ]; then
-            mkdir -p "$SDK"
-            SDKM="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"
-            test -x "$SDKM"
-            yes | "$SDKM" --sdk_root="$SDK" "build-tools;35.0.0" >/dev/null || true
+          mkdir -p "$SDK"
+          if [ ! -x "$SDK/tools/bin/sdkmanager" ]; then
+            SRC="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 2 -name bin -type d 2>/dev/null | head -1)"
+            test -n "$SRC"
+            rm -rf "$SDK/tools"
+            cp -a "$(dirname "$SRC")" "$SDK/tools"
           fi
+          if [ ! -x "$SDK/build-tools/35.0.0/aidl" ] || [ ! -f "$SDK/platforms/android-35/android.jar" ]; then
+            yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+              "platform-tools" "build-tools;35.0.0" "platforms;android-35" >/dev/null || true
+          fi
+          test -x "$SDK/tools/bin/sdkmanager"
           test -x "$SDK/build-tools/35.0.0/aidl"
           test -x "$SDK/build-tools/35.0.0/apksigner"
+          test -f "$SDK/platforms/android-35/android.jar"
 
       # build_apk.sh берёт чистые Python-зависимости (yt-dlp, yandex-music…)
       # из .venv проекта: ставим только их, версиями из poetry.lock.
