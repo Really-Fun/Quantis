@@ -204,6 +204,66 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
+            // --- Умный офлайн-кэш --------------------------------------------
+            SectionLabel { text: "Умный офлайн-кэш" }
+            Text {
+                Layout.fillWidth: true
+                text: "Автоматически сохраняет прослушанные треки (после 15 с) в пределах лимита, чтобы они играли без сети. Скачанное вручную не удаляется."
+                color: theme.textDim
+                font.family: theme.ui
+                font.pixelSize: 13
+                wrapMode: Text.WordWrap
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: [
+                        { mb: 0, label: "Выкл" },
+                        { mb: 250, label: "250 МБ" },
+                        { mb: 500, label: "500 МБ" },
+                        { mb: 1024, label: "1 ГБ" },
+                        { mb: 2048, label: "2 ГБ" }
+                    ]
+                    delegate: PillButton {
+                        required property var modelData
+                        text: modelData.label
+                        compact: true
+                        variant: app.smartCacheMb === modelData.mb ? "filled" : "outlined"
+                        onClicked: app.setSmartCacheMb(modelData.mb)
+                    }
+                }
+            }
+            OnboardingCard {
+                title: "Автокэш «Любимого» по Wi-Fi"
+                subtitle: app.smartCacheMb > 0
+                          ? "Тихо докачивает лайкнутые треки в кэш на Wi-Fi"
+                          : "Сначала выберите лимит кэша выше"
+                iconName: "heart"
+                tone: theme.accentPink
+                enabled: app.smartCacheMb > 0
+                selected: app.autoCacheLikedWifi && app.smartCacheMb > 0
+                onClicked: app.setAutoCacheLikedWifi(!app.autoCacheLikedWifi)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Text {
+                    Layout.fillWidth: true
+                    text: "В автокэше: " + (app.smartCacheBytes / (1024 * 1024)).toFixed(1) + " МБ"
+                    color: theme.textDim
+                    font.family: theme.ui
+                    font.pixelSize: 13
+                }
+                PillButton {
+                    text: "Очистить кэш"
+                    variant: "outlined"
+                    compact: true
+                    enabled: app.smartCacheBytes > 0
+                    onClicked: app.clearSmartCache()
+                }
+            }
+
             // --- Аккаунт -----------------------------------------------------
             SectionLabel { text: "Аккаунт" }
             LinkRow {

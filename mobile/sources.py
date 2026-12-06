@@ -771,3 +771,78 @@ def resolve(result: Result, token: str, proxy, *, fresh: bool = False) -> str:
     # ошибка YouTube — сейчас, а не в плеере
     youtube_stream(result.track_id, fresh=fresh)
     return proxy.url_for(result.track_id)
+
+
+def yandex_track(token: str, track_id: str) -> Result | None:
+    """Получить метаданные одного трека Яндекс Музыки по ID."""
+    tracks = _yandex(lambda: _full_tracks(_client(token), [track_id]))
+    return yandex_result(tracks[0]) if tracks else None
+
+
+def youtube_track(video_id: str) -> Result:
+    """Получить метаданные одного трека YouTube по video_id."""
+    import yt_dlp
+
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    opts.update(net_proxy.options(_youtube_proxy))
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False) or {}
+    return Result(
+        source=YOUTUBE,
+        track_id=video_id,
+        title=info.get("title") or video_id,
+        artist=info.get("artist") or info.get("channel") or info.get("uploader") or "",
+        duration=int(info.get("duration") or 0),
+        cover=f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+    )
+
+
+def youtube_playlist(playlist_id: str, limit: int = 50) -> list[Result]:
+    """Загрузить список треков из плейлиста YouTube."""
+    import yt_dlp
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "playlistend": limit,
+    }
+    opts.update(net_proxy.options(_youtube_proxy))
+    url = f"https://www.youtube.com/playlist?list={playlist_id}"
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False) or {}
+    results = []
+    for entry in info.get("entries") or []:
+        vid = entry.get("id")
+        if not vid:
+            continue
+        results.append(
+            Result(
+                source=YOUTUBE,
+                track_id=vid,
+                title=entry.get("title") or vid,
+                artist=entry.get("channel") or entry.get("uploader") or "",
+                duration=int(entry.get("duration") or 0),
+                cover=f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            )
+        )
+    return results
+
+
+def soundcloud_track(url: str) -> Result:
+    """Получить метаданные одного трека SoundCloud по ссылке."""
+    import yt_dlp
+
+    opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False) or {}
+    permalink = info.get("webpage_url") or url
+    return Result(
+        source=SOUNDCLOUD,
+        track_id=permalink,
+        title=info.get("title") or permalink,
+        artist=info.get("uploader") or "",
+        duration=int(info.get("duration") or 0),
+        cover=_soundcloud_cover(info),
+    )

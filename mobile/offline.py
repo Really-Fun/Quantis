@@ -95,11 +95,19 @@ class OfflineStore:
         os.replace(tmp, self._index_path)
 
     def tracks(self) -> list[Result]:
-        """Скачанное, новое — первым."""
-        return [Result(**e["track"]) for e in reversed(list(self._entries.values()))]
+        """Скачанное вручную (закреплённое), новое — первым."""
+        return [
+            Result(**e["track"])
+            for e in reversed(list(self._entries.values()))
+            if e.get("pinned", True)
+        ]
 
     def has(self, result: Result) -> bool:
         return _key(result) in self._entries
+
+    def is_pinned(self, result: Result) -> bool:
+        entry = self._entries.get(_key(result))
+        return bool(entry and entry.get("pinned", True))
 
     def path(self, result: Result) -> Path | None:
         entry = self._entries.get(_key(result))
@@ -109,17 +117,68 @@ class OfflineStore:
         return path if path.is_file() else None
 
     def total_bytes(self) -> int:
-        return sum(int(e.get("size", 0)) for e in self._entries.values())
+        return sum(
+            int(e.get("size", 0))
+            for e in self._entries.values()
+            if e.get("pinned", True)
+        )
 
-    def add(self, result: Result, file_name: str) -> None:
+    def cache_bytes(self) -> int:
+        """Объём умного автокэша (незакреплённых файлов)."""
+        return sum(
+            int(e.get("size", 0))
+            for e in self._entries.values()
+            if not e.get("pinned", True)
+        )
+
+    def add(self, result: Result, file_name: str, *, pinned: bool = True) -> None:
+        key = _key(result)
+        existing = self._entries.pop(key, None)  # в конец: новое — первым в tracks()
+        keep_pinned = pinned or bool(existing and existing.get("pinned", True))
         size = (self.root / file_name).stat().st_size
-        self._entries.pop(_key(result), None)  # в конец: новое — первым в tracks()
-        self._entries[_key(result)] = {
+        self._entries[key] = {
             "track": asdict(result),
             "file": file_name,
             "size": size,
+            "pinned": keep_pinned,
+            "touched": time.time(),
         }
         self._save()
+
+    def touch(self, result: Result) -> None:
+        """Отметить трек как недавно воспроизведённый (для LRU-вытеснения кэша)."""
+        entry = self._entries.get(_key(result))
+        if entry is not None and not entry.get("pinned", True):
+            entry["touched"] = time.time()
+            self._save()
+
+    def evict_cache(self, max_bytes: int) -> int:
+        """Удалить самые старые автокэшированные треки, чтобы уложиться в max_bytes."""
+        limit = max(0, int(max_bytes))
+        cached = [
+            (key, entry)
+            for key, entry in self._entries.items()
+            if not entry.get("pinned", True)
+        ]
+        total = sum(int(e.get("size", 0)) for _, e in cached)
+        if total <= limit:
+            return 0
+        cached.sort(key=lambda item: float(item[1].get("touched", 0.0)))
+        removed = 0
+        for key, entry in cached:
+            if total <= limit:
+                break
+            self._entries.pop(key, None)
+            (self.root / entry["file"]).unlink(missing_ok=True)
+            total -= int(entry.get("size", 0))
+            removed += 1
+        if removed:
+            self._save()
+        return removed
+
+    def clear_cache(self) -> int:
+        """Очистить весь умный автокэш, не трогая скачанное вручную."""
+        return self.evict_cache(0)
 
     def remove(self, result: Result) -> None:
         entry = self._entries.pop(_key(result), None)

@@ -21,6 +21,7 @@ import art
 import lyrics
 import net_proxy
 import offline
+import share_links
 import sources
 import wave_mixer
 import youtube_recs
@@ -74,6 +75,9 @@ HOME_CHART_KEY = "home/chart"
 HOME_RELEASES_KEY = "home/releases"
 ONBOARDED_KEY = "app/onboarded"  # приветствие пройдено
 MOTION_KEY = "ui/motion"  # живой интерфейс: аврора, пластинка
+SMART_CACHE_MB_KEY = "offline/smart_cache_mb"  # лимит умного автокэша (0 = выкл)
+AUTO_CACHE_LIKED_WIFI_KEY = "offline/auto_cache_liked_wifi"  # автокэш «Любимого» по Wi-Fi
+SMART_CACHE_AFTER_MS = 15_000  # автокэшируем трек после 15 с прослушивания
 # Подпись источника в плашке шторки.
 SOURCE_LABELS = {YANDEX: "Яндекс Музыка", YOUTUBE: "YouTube", SOUNDCLOUD: "SoundCloud"}
 HOME_REFRESH_S = 1800
@@ -331,6 +335,9 @@ class AppController(QObject):
     recsChanged = Signal()
     statsChanged = Signal()
     statsReady = Signal(int, object)
+    smartCacheChanged = Signal()
+    sharedCollectionRequested = Signal(str, str, str)
+    sharedSearchRequested = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -373,6 +380,15 @@ class AppController(QObject):
         self._downloaded.set_items(self._offline.tracks())
         self._dl_queue: list[Result] = []
         self._dl_active: Result | None = None
+        self._smart_cache_mb = max(
+            0, int(self._settings.value(SMART_CACHE_MB_KEY, 500, type=int))
+        )
+        self._auto_cache_liked_wifi = bool(
+            self._settings.value(AUTO_CACHE_LIKED_WIFI_KEY, False, type=bool)
+        )
+        self._cache_queue: list[Result] = []
+        self._cache_active: Result | None = None
+        self._cache_armed_for: Result | None = None
         self._dl_failed = 0
         # Свои плейлисты: [{"id", "name", "tracks": [Result…]}], открытый — в
         # модели "playlist".
@@ -467,6 +483,8 @@ class AppController(QObject):
         # Лайк, повтор и волна меняются и из приложения: плашку — следом.
         for signal in (self.likesChanged, self.modeChanged, self.waveChanged):
             signal.connect(self._sync_controls)
+        self.likesChanged.connect(self._schedule_liked_cache)
+        QTimer.singleShot(5000, self, self._schedule_liked_cache)
 
         self._player = QMediaPlayer(self)
         self._features = PlaybackFeatures(self, playback_data_dir())
@@ -945,13 +963,193 @@ class AppController(QObject):
 
     @Slot(str, int, result=int)
     def downloadStateFrom(self, name: str, row: int) -> int:
-        """0 — не скачан, 1 — в очереди или качается, 2 — скачан."""
+        """0 — не скачан вручную, 1 — в очереди или качается, 2 — скачан вручную."""
         item = self._item(name, row)
         if item is None:
             return 0
-        if self._offline.has(item):
+        if self._offline.is_pinned(item):
             return 2
         return 1 if self._is_downloading(item) else 0
+
+    # --- умный офлайн-кэш --------------------------------------------------
+
+    @Property(int, notify=smartCacheChanged)
+    def smartCacheMb(self) -> int:
+        """Лимит умного автокэша в МБ (0 — выключен)."""
+        return self._smart_cache_mb
+
+    @Property(int, notify=smartCacheChanged)
+    def smartCacheBytes(self) -> int:
+        """Сколько байт сейчас занято умным автокэшем."""
+        return self._offline.cache_bytes()
+
+    @Property(bool, notify=smartCacheChanged)
+    def autoCacheLikedWifi(self) -> bool:
+        """Автоматически кэшировать треки из «Любимого» при подключении к Wi-Fi."""
+        return self._auto_cache_liked_wifi
+
+    @Slot(int)
+    def setSmartCacheMb(self, mb: int) -> None:
+        mb = max(0, int(mb))
+        if mb == self._smart_cache_mb:
+            return
+        self._smart_cache_mb = mb
+        self._settings.setValue(SMART_CACHE_MB_KEY, mb)
+        if mb == 0:
+            self._cache_queue.clear()
+        else:
+            if self._offline.evict_cache(mb * 1024 * 1024):
+                self._refresh_offline()
+        self.smartCacheChanged.emit()
+        if mb > 0:
+            self._schedule_liked_cache()
+
+    @Slot(bool)
+    def setAutoCacheLikedWifi(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._auto_cache_liked_wifi:
+            return
+        self._auto_cache_liked_wifi = enabled
+        self._settings.setValue(AUTO_CACHE_LIKED_WIFI_KEY, enabled)
+        self.smartCacheChanged.emit()
+        if enabled:
+            self._schedule_liked_cache()
+
+    @Slot()
+    def clearSmartCache(self) -> None:
+        self._cache_queue.clear()
+        removed = self._offline.clear_cache()
+        if removed:
+            self._refresh_offline()
+        self.smartCacheChanged.emit()
+        self._flash("Кэш очищен" if removed else "Кэш уже пуст")
+
+    def _enqueue_auto_cache(self, track: Result) -> None:
+        if self._smart_cache_mb <= 0:
+            return
+        if track.source == YANDEX and not self._token:
+            return
+        if self._offline.has(track) or self._is_downloading(track):
+            return
+        if self._cache_active == track or track in self._cache_queue:
+            return
+        self._cache_queue.append(track)
+        self._pump_auto_cache()
+
+    def _schedule_liked_cache(self) -> None:
+        if not self._auto_cache_liked_wifi or self._smart_cache_mb <= 0:
+            return
+        if not self._controls.is_wifi():
+            return
+        limit = self._smart_cache_mb * 1024 * 1024
+        if self._offline.cache_bytes() >= limit:
+            return
+        added = 0
+        for item in self._liked.items():
+            if added >= 5:
+                break
+            if not self._offline.has(item) and not self._is_downloading(item):
+                if self._cache_active != item and item not in self._cache_queue:
+                    self._cache_queue.append(item)
+                    added += 1
+        if added:
+            self._pump_auto_cache()
+
+    def _pump_auto_cache(self) -> None:
+        if self._cache_active is not None or not self._cache_queue:
+            return
+        if self._smart_cache_mb <= 0:
+            self._cache_queue.clear()
+            return
+        item = self._cache_queue.pop(0)
+        if self._offline.has(item) or (item.source == YANDEX and not self._token):
+            self._pump_auto_cache()
+            return
+        self._cache_active = item
+
+        def done(file_name: str) -> None:
+            self._cache_active = None
+            if self._smart_cache_mb > 0:
+                self._offline.add(item, file_name, pinned=False)
+                self._offline.evict_cache(self._smart_cache_mb * 1024 * 1024)
+                self._refresh_offline()
+                self.smartCacheChanged.emit()
+            self._pump_auto_cache()
+
+        def failed(_text: str) -> None:
+            self._cache_active = None
+            self._pump_auto_cache()
+
+        self._run(self._offline.download, (item, self._token), done, failed)
+
+    # --- «Поделиться в Quantis» / открытие ссылок -------------------------
+
+    @Slot(str)
+    def openSharedText(self, text: str) -> None:
+        """Открыть трек, плейлист или запрос из Android ACTION_SEND / ACTION_VIEW."""
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return
+        target = share_links.parse_shared_text(cleaned)
+        if target is None:
+            self.sharedSearchRequested.emit(cleaned)
+            return
+        if target.kind in ("album", "artist", "playlist") and target.source == YANDEX:
+            if not self._token:
+                self._flash("Войди в Яндекс Музыку, чтобы открыть ссылку")
+                return
+            self.sharedCollectionRequested.emit(target.kind, target.ref, "")
+            return
+        if target.kind == "youtube_playlist":
+            self._flash("Загружаем плейлист YouTube…")
+
+            def done_playlist(tracks: list[Result]) -> None:
+                if not tracks:
+                    self._flash("В плейлисте не нашлось треков")
+                    return
+                self._wave = None
+                self._wave_name = ""
+                self.waveChanged.emit()
+                self._queue = list(tracks)
+                self._queue_model.set_items(self._queue)
+                self._play_at(0)
+
+            self._run(
+                sources.youtube_playlist,
+                (target.ref,),
+                done_playlist,
+                lambda err: self._flash(f"Не удалось открыть плейлист: {err}"),
+            )
+            return
+        # Одиночный трек (Яндекс / YouTube / SoundCloud)
+        if target.source == YANDEX and not self._token:
+            self._flash("Войди в Яндекс Музыку, чтобы открыть трек")
+            return
+        self._flash("Открываем трек по ссылке…")
+        if target.source == YANDEX:
+            fn, args = sources.yandex_track, (self._token, target.ref)
+        elif target.source == SOUNDCLOUD:
+            fn, args = sources.soundcloud_track, (target.ref,)
+        else:
+            fn, args = sources.youtube_track, (target.ref,)
+
+        def done_track(track: Result | None) -> None:
+            if track is None:
+                self._flash("Трек по ссылке не найден")
+                return
+            self._wave = None
+            self._wave_name = ""
+            self.waveChanged.emit()
+            self._queue = [track]
+            self._queue_model.set_items(self._queue)
+            self._play_at(0)
+
+        self._run(
+            fn,
+            args,
+            done_track,
+            lambda err: self._flash(f"Не удалось открыть ссылку: {err}"),
+        )
 
     # --- свои плейлисты ----------------------------------------------------
 
@@ -1937,6 +2135,7 @@ class AppController(QObject):
         self._load_palette(result)
         local = self._offline.path(result)
         if local is not None:  # скачан — играем файл, сеть не нужна
+            self._offline.touch(result)
             QTimer.singleShot(
                 0, lambda: self._on_resolved(generation, QUrl.fromLocalFile(str(local)).toString())
             )
@@ -2198,6 +2397,11 @@ class AppController(QObject):
         self._features.sample(ms, self._is_playing())
         if self._is_playing():
             self._features.save(force=False)
+            if ms >= SMART_CACHE_AFTER_MS and self._smart_cache_mb > 0:
+                track = self._track()
+                if track is not None and track != self._cache_armed_for:
+                    self._cache_armed_for = track
+                    self._enqueue_auto_cache(track)
 
     def _schedule_resume(self, *_):
         if self._features.pending is not None and self._is_playing():
@@ -2326,6 +2530,8 @@ class AppController(QObject):
                 self.cycleRepeat()
             elif command >= SEEK_BASE:
                 self.seek(command - SEEK_BASE)
+        while shared := self._controls.poll_shared():
+            self.openSharedText(shared)
 
     @Slot()
     def checkpoint(self):

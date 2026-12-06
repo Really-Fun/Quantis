@@ -40,6 +40,9 @@ _CALL_STATIC_BOOLEAN_METHOD_A = 119
 _CALL_STATIC_LONG_METHOD_A = 134
 _CALL_STATIC_VOID_METHOD_A = 143
 _NEW_STRING = 163
+_GET_STRING_LENGTH = 164
+_GET_STRING_CHARS = 165
+_RELEASE_STRING_CHARS = 166
 _EXCEPTION_CHECK = 228
 
 _P = ctypes.c_void_p
@@ -141,6 +144,29 @@ class _Jni:
             _NEW_STRING, _P, chars, len(chars), argtypes=(_P, ctypes.c_int32)
         )
 
+    def read_string(self, jstr: int | None) -> str:
+        """Прочитать jstring в Python str и освободить локальную ссылку."""
+        if not jstr:
+            return ""
+        try:
+            length = int(self.call(_GET_STRING_LENGTH, ctypes.c_int32, jstr))
+            if length <= 0:
+                return ""
+            ptr = self.call(
+                _GET_STRING_CHARS, _P, jstr, 0, argtypes=(_P, _P)
+            )
+            if not ptr:
+                return ""
+            try:
+                raw = ctypes.string_at(ptr, length * 2)
+                return raw.decode("utf-16-le", errors="replace")
+            finally:
+                self._fn(self.env, _RELEASE_STRING_CHARS, None, _P, _P, _P)(
+                    self.env, jstr, ptr
+                )
+        finally:
+            self.delete(jstr)
+
     def method_id(self, cls: int, name: str, sig: str, *, static: bool) -> int:
         index = _GET_STATIC_METHOD_ID if static else _GET_METHOD_ID
         mid = self.call(
@@ -213,6 +239,10 @@ class MediaControls:
                 static=True,
             )
             self._poll = jni.method_id(cls, "poll", "()J", static=True)
+            self._poll_shared = jni.method_id(
+                cls, "pollShared", "()Ljava/lang/String;", static=True
+            )
+            self._is_wifi = jni.method_id(cls, "isWifi", "()Z", static=True)
             self._release = jni.method_id(cls, "release", "()V", static=True)
             self._animators = jni.method_id(cls, "animatorsEnabled", "()Z", static=True)
             jni.call(
@@ -286,6 +316,43 @@ class MediaControls:
         except Exception:
             log.exception("Не удалось прочитать команды плашки")
             return NONE
+
+    def poll_shared(self) -> str:
+        """Следующая ссылка/текст из «Поделиться в Quantis» или пустая строка."""
+        jni = self._jni
+        if jni is None:
+            return ""
+        try:
+            jstr = jni.call(
+                _CALL_STATIC_OBJECT_METHOD_A,
+                _P,
+                self._cls,
+                self._poll_shared,
+                jni.jvalues(),
+            )
+            return jni.read_string(jstr)
+        except Exception:
+            log.exception("Не удалось прочитать общую ссылку")
+            return ""
+
+    def is_wifi(self) -> bool:
+        """True на Wi-Fi (и на компьютере — для отладки)."""
+        jni = self._jni
+        if jni is None:
+            return not is_android()
+        try:
+            return bool(
+                jni.call(
+                    _CALL_STATIC_BOOLEAN_METHOD_A,
+                    ctypes.c_ubyte,
+                    self._cls,
+                    self._is_wifi,
+                    jni.jvalues(),
+                )
+            )
+        except Exception:
+            log.exception("Не удалось проверить Wi-Fi")
+            return False
 
     def animations_enabled(self) -> bool:
         """False — в системе выключены анимации: пластинка и аврора стоят."""

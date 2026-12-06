@@ -7,6 +7,7 @@
 
     <uses-sdk android:minSdkVersion="28" />
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
@@ -17,5 +18,16 @@
             android:name="org.quantis.mobile.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name="org.quantis.mobile.QuantisWidgetProvider"
+            android:exported="true"
+            android:label="Quantis">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quantis_widget_info" />
+        </receiver>
     </application>
 </manifest>

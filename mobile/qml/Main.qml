@@ -164,6 +164,25 @@ ApplicationWindow {
     }
 
     // «Назад» на Android: сначала свернуть плеер, потом на главную.
+    Connections {
+        target: app
+        function onSharedCollectionRequested(kind, ref, title) {
+            player.close()
+            queueSheet.close()
+            lyricsSheet.close()
+            window.tab = 0
+            window.openPage(homeStack, kind, ref, title)
+        }
+        function onSharedSearchRequested(query) {
+            player.close()
+            queueSheet.close()
+            lyricsSheet.close()
+            window.tab = 1
+            searchStack.pop(null)
+            searchPage.runQuery(query)
+        }
+    }
+
     onClosing: function (close) {
         if (onboarding.item) {
             close.accepted = !onboarding.item.back() // на первом экране — выйти

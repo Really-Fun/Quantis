@@ -22,5 +22,14 @@ cp -r "$HERE/res" "$OUT/aar/res"
 for f in "$HERE"/res/drawable/*.xml; do
     echo "int drawable $(basename "$f" .xml) 0x0" >> "$OUT/aar/R.txt"
 done
+for f in "$HERE"/res/layout/*.xml; do
+    echo "int layout $(basename "$f" .xml) 0x0" >> "$OUT/aar/R.txt"
+done
+for f in "$HERE"/res/xml/*.xml; do
+    echo "int xml $(basename "$f" .xml) 0x0" >> "$OUT/aar/R.txt"
+done
+for id in widget_root widget_cover widget_title widget_artist widget_prev widget_play widget_next; do
+    echo "int id $id 0x0" >> "$OUT/aar/R.txt"
+done
 (cd "$OUT/aar" && jar cfM "$OUT/quantis-media.aar" AndroidManifest.xml classes.jar R.txt res)
 echo "$OUT/quantis-media.aar"

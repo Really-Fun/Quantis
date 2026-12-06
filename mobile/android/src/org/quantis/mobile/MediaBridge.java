@@ -16,6 +16,9 @@ import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -51,6 +54,7 @@ public final class MediaBridge {
     private static final String EXTRA = "command";
 
     private static final ConcurrentLinkedQueue<Long> commands = new ConcurrentLinkedQueue<>();
+    private static final ConcurrentLinkedQueue<String> sharedTexts = new ConcurrentLinkedQueue<>();
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private static Context context;
@@ -194,6 +198,70 @@ public final class MediaBridge {
         return command == null ? NONE : command;
     }
 
+    /** Следующий текст/URL из «Поделиться в Quantis» или пустая строка. */
+    public static String pollShared() {
+        String text = sharedTexts.poll();
+        return text == null ? "" : text;
+    }
+
+    /** True, если активная сеть — Wi-Fi (для автокэша любимых треков). */
+    public static boolean isWifi() {
+        Context ctx = context;
+        if (ctx == null) {
+            return false;
+        }
+        try {
+            ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+            if (cm == null) {
+                return false;
+            }
+            Network active = cm.getActiveNetwork();
+            if (active == null) {
+                return false;
+            }
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Не удалось проверить Wi-Fi", e);
+            return false;
+        }
+    }
+
+    static String currentTitle() { return title; }
+    static String currentArtist() { return artist; }
+    static boolean isPlayingState() { return playing; }
+    static Bitmap currentCover() { return cover; }
+
+    private static void captureIntent(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        Intent intent = activity.getIntent();
+        if (intent == null) {
+            return;
+        }
+        String action = intent.getAction();
+        String text = null;
+        if (Intent.ACTION_SEND.equals(action)) {
+            CharSequence extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (extra != null) {
+                text = extra.toString().trim();
+            }
+            intent.removeExtra(Intent.EXTRA_TEXT);
+            intent.setAction(null);
+        } else if (Intent.ACTION_VIEW.equals(action)) {
+            String data = intent.getDataString();
+            if (data != null) {
+                text = data.trim();
+            }
+            intent.setData(null);
+            intent.setAction(null);
+        }
+        if (text != null && !text.isEmpty()) {
+            sharedTexts.add(text);
+        }
+    }
+
     public static void release() {
         main.post(() -> {
             if (context != null) {
@@ -202,6 +270,7 @@ public final class MediaBridge {
                 if (nm != null) {
                     nm.cancel(NOTIFICATION_ID);
                 }
+                QuantisWidgetProvider.updateAll(context, "", "", false, null);
             }
             serviceStarted = false;
             if (session != null) {
@@ -249,6 +318,7 @@ public final class MediaBridge {
 
                     @Override
                     public void onActivityCreated(Activity a, Bundle b) {
+                        captureIntent(a);
                     }
 
                     @Override
@@ -257,6 +327,7 @@ public final class MediaBridge {
 
                     @Override
                     public void onActivityResumed(Activity a) {
+                        captureIntent(a);
                     }
 
                     @Override
@@ -283,6 +354,12 @@ public final class MediaBridge {
         }
         context = ctx;
         watchActivityDestroy(ctx);
+        try {
+            Activity act = (Activity) Class.forName("org.kivy.android.PythonActivity")
+                    .getField("mActivity").get(null);
+            captureIntent(act);
+        } catch (ReflectiveOperationException | ClassCastException ignored) {
+        }
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm != null) {
             NotificationChannel channel = new NotificationChannel(
@@ -384,6 +461,8 @@ public final class MediaBridge {
                         drawable(context, repeatIcon(), android.R.drawable.ic_menu_rotate)).build())
                 .build());
 
+        QuantisWidgetProvider.updateAll(context, title, artist, playing, cover);
+
         if (!serviceStarted && playing) {
             // Служба переднего плана: без неё Android замораживает свёрнутое
             // приложение, и следующий трек не включается.
@@ -438,11 +517,14 @@ public final class MediaBridge {
         return builder.build();
     }
 
-    private static Notification.Action action(Context ctx, int icon, String label, long command) {
+    static PendingIntent commandPendingIntent(Context ctx, long command) {
         Intent intent = new Intent(ACTION).setPackage(ctx.getPackageName()).putExtra(EXTRA, command);
-        PendingIntent pending = PendingIntent.getBroadcast(ctx, (int) command, intent,
+        return PendingIntent.getBroadcast(ctx, (int) command, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private static Notification.Action action(Context ctx, int icon, String label, long command) {
         return new Notification.Action.Builder(
-                Icon.createWithResource(ctx, icon), label, pending).build();
+                Icon.createWithResource(ctx, icon), label, commandPendingIntent(ctx, command)).build();
     }
 }
