@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Вторая фаза перелива (когда трек на паузе / меняется) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#EC4899"
+                android:centerColor="#7C4DFF"
+                android:endColor="#22D3EE"
+                android:type="linear" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <item
+        android:top="1.5dp"
+        android:bottom="1.5dp"
+        android:left="1.5dp"
+        android:right="1.5dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="315"
+                android:startColor="#F2241028"
+                android:centerColor="#F2131226"
+                android:endColor="#F2101D2E"
+                android:type="linear" />
+            <corners android:radius="22.5dp" />
+        </shape>
+    </item>
+</layer-list>

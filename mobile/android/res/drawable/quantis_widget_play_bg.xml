@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Светящаяся неоновая кнопка Play/Pause -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <gradient
+        android:angle="135"
+        android:startColor="#22D3EE"
+        android:centerColor="#8B5CF6"
+        android:endColor="#EC4899"
+        android:type="linear" />
+</shape>

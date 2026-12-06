@@ -21,13 +21,24 @@
         <receiver
             android:name="org.quantis.mobile.QuantisWidgetProvider"
             android:exported="true"
-            android:label="Quantis">
+            android:label="Quantis · Неон 2×2">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quantis_widget_info" />
+        </receiver>
+        <receiver
+            android:name="org.quantis.mobile.QuantisWidgetWideProvider"
+            android:exported="true"
+            android:label="Quantis · Плеер 3×2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quantis_widget_wide_info" />
         </receiver>
     </application>
 </manifest>
