@@ -1,9 +1,9 @@
 package org.quantis.mobile;
 
-/** Виджет Quantis (Вариант B — Тёмное стекло + Аврора, 3x2 с кнопками). */
+/** Виджет Quantis — Аврора 3x2 (тёмное стекло + мини-обложка + 3 кнопки). */
 public final class QuantisWidgetWideProvider extends QuantisWidgetProvider {
     @Override
-    protected boolean isAuroraStyle() {
-        return true;
+    protected int widgetStyle() {
+        return STYLE_AURORA_3X2;
     }
 }

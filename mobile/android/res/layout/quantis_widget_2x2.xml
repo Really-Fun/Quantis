@@ -4,7 +4,8 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/quantis_widget_bg">
+    android:background="@drawable/quantis_widget_bg"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/widget_cover"

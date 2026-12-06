@@ -17,13 +17,20 @@ import android.graphics.RectF;
 import android.widget.RemoteViews;
 
 /**
- * Виджет Quantis (Вариант A — Обложка на весь фон).
- * Наследник QuantisWidgetWideProvider — Вариант B (Тёмное стекло + Аврора).
+ * Виджеты Quantis:
+ * - QuantisWidgetProvider      — Обложка 2x2 (полноразмерная обложка + Play)
+ * - QuantisWidgetWideProvider  — Аврора 3x2 (тёмное стекло + мини-обложка + 3 кнопки)
+ * - QuantisWidget3x3Provider   — Плеер 3x3 (полноразмерная обложка + 3 кнопки)
+ * - QuantisWidget4x4Provider   — Большой 4x4 (полноразмерная обложка + 3 кнопки)
  */
 public class QuantisWidgetProvider extends AppWidgetProvider {
 
-    protected boolean isAuroraStyle() {
-        return false;
+    static final int STYLE_COVER_2X2 = 0;
+    static final int STYLE_AURORA_3X2 = 1;
+    static final int STYLE_LARGE = 2;
+
+    protected int widgetStyle() {
+        return STYLE_COVER_2X2;
     }
 
     @Override
@@ -32,7 +39,7 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
                 context,
                 manager,
                 appWidgetIds,
-                isAuroraStyle(),
+                widgetStyle(),
                 MediaBridge.currentTitle(),
                 MediaBridge.currentArtist(),
                 MediaBridge.isPlayingState(),
@@ -48,15 +55,26 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
             if (manager == null) {
                 return;
             }
-            int[] coverIds = manager.getAppWidgetIds(new ComponentName(ctx, QuantisWidgetProvider.class));
-            if (coverIds != null && coverIds.length > 0) {
-                updateIds(ctx, manager, coverIds, false, title, artist, playing, cover);
-            }
-            int[] auroraIds = manager.getAppWidgetIds(new ComponentName(ctx, QuantisWidgetWideProvider.class));
-            if (auroraIds != null && auroraIds.length > 0) {
-                updateIds(ctx, manager, auroraIds, true, title, artist, playing, cover);
-            }
+            updateClass(ctx, manager, QuantisWidgetProvider.class, STYLE_COVER_2X2, title, artist, playing, cover);
+            updateClass(ctx, manager, QuantisWidgetWideProvider.class, STYLE_AURORA_3X2, title, artist, playing, cover);
+            updateClass(ctx, manager, QuantisWidget3x3Provider.class, STYLE_LARGE, title, artist, playing, cover);
+            updateClass(ctx, manager, QuantisWidget4x4Provider.class, STYLE_LARGE, title, artist, playing, cover);
         } catch (RuntimeException ignored) {
+        }
+    }
+
+    private static void updateClass(
+            Context ctx,
+            AppWidgetManager manager,
+            Class<?> cls,
+            int style,
+            String title,
+            String artist,
+            boolean playing,
+            Bitmap cover) {
+        int[] ids = manager.getAppWidgetIds(new ComponentName(ctx, cls));
+        if (ids != null && ids.length > 0) {
+            updateIds(ctx, manager, ids, style, title, artist, playing, cover);
         }
     }
 
@@ -92,16 +110,39 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    private static Bitmap scaledCover(Bitmap src, int maxPx) {
+        if (src == null) {
+            return null;
+        }
+        try {
+            int maxDim = Math.max(src.getWidth(), src.getHeight());
+            if (maxDim <= maxPx || maxDim <= 0) {
+                return src;
+            }
+            float scale = (float) maxPx / maxDim;
+            return Bitmap.createScaledBitmap(
+                    src,
+                    Math.max(1, Math.round(src.getWidth() * scale)),
+                    Math.max(1, Math.round(src.getHeight() * scale)),
+                    true);
+        } catch (RuntimeException e) {
+            return src;
+        }
+    }
+
     private static void updateIds(
             Context ctx,
             AppWidgetManager manager,
             int[] ids,
-            boolean auroraStyle,
+            int style,
             String title,
             String artist,
             boolean playing,
             Bitmap cover) {
-        int layoutId = resId(ctx, "layout", auroraStyle ? "quantis_widget" : "quantis_widget_2x2");
+        String layoutName = style == STYLE_AURORA_3X2
+                ? "quantis_widget"
+                : style == STYLE_LARGE ? "quantis_widget_large" : "quantis_widget_2x2";
+        int layoutId = resId(ctx, "layout", layoutName);
         if (layoutId == 0) {
             return;
         }
@@ -116,10 +157,13 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
         int iconPause = resId(ctx, "drawable", "quantis_w_pause");
         int fallbackIcon = resId(ctx, "drawable", "quantis_stat");
 
-        Bitmap rounded = auroraStyle
-                ? roundedCover(cover, 224, 0.18f)
-                : roundedCover(cover, 360, 0.14f);
+        // Для полноразмерных карточек (2x2, 3x3, 4x4) углы ровно режет clipToOutline,
+        // поэтому обложку отдаём без пре-скругления (иначе centerCrop срезал углы).
+        Bitmap prepared = style == STYLE_AURORA_3X2
+                ? roundedCover(cover, 192, 0.20f)
+                : scaledCover(cover, 480);
         boolean hasTrack = title != null && !title.isEmpty();
+        boolean hasPrevNext = style != STYLE_COVER_2X2;
         Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
         PendingIntent openApp = launch == null
                 ? null
@@ -139,9 +183,9 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
                         hasTrack ? (artist == null ? "" : artist) : "Нажми, чтобы открыть");
             }
             if (idCover != 0) {
-                if (rounded != null) {
-                    views.setImageViewBitmap(idCover, rounded);
-                } else if (auroraStyle && fallbackIcon != 0) {
+                if (prepared != null) {
+                    views.setImageViewBitmap(idCover, prepared);
+                } else if (style == STYLE_AURORA_3X2 && fallbackIcon != 0) {
                     views.setImageViewResource(idCover, fallbackIcon);
                 } else {
                     views.setImageViewResource(idCover, android.R.color.transparent);
@@ -156,10 +200,10 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
                         idPlay,
                         MediaBridge.commandPendingIntent(ctx, playing ? MediaBridge.PAUSE : MediaBridge.PLAY));
             }
-            if (auroraStyle && idPrev != 0) {
+            if (hasPrevNext && idPrev != 0) {
                 views.setOnClickPendingIntent(idPrev, MediaBridge.commandPendingIntent(ctx, MediaBridge.PREV));
             }
-            if (auroraStyle && idNext != 0) {
+            if (hasPrevNext && idNext != 0) {
                 views.setOnClickPendingIntent(idNext, MediaBridge.commandPendingIntent(ctx, MediaBridge.NEXT));
             }
             manager.updateAppWidget(id, views);

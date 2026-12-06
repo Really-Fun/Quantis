@@ -21,7 +21,7 @@
         <receiver
             android:name="org.quantis.mobile.QuantisWidgetProvider"
             android:exported="true"
-            android:label="Quantis · Обложка">
+            android:label="Quantis · Обложка 2×2">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -32,13 +32,35 @@
         <receiver
             android:name="org.quantis.mobile.QuantisWidgetWideProvider"
             android:exported="true"
-            android:label="Quantis · Аврора">
+            android:label="Quantis · Аврора 3×2">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quantis_widget_wide_info" />
+        </receiver>
+        <receiver
+            android:name="org.quantis.mobile.QuantisWidget3x3Provider"
+            android:exported="true"
+            android:label="Quantis · Плеер 3×3">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quantis_widget_3x3_info" />
+        </receiver>
+        <receiver
+            android:name="org.quantis.mobile.QuantisWidget4x4Provider"
+            android:exported="true"
+            android:label="Quantis · Большой 4×4">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quantis_widget_4x4_info" />
         </receiver>
     </application>
 </manifest>
