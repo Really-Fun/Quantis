@@ -117,6 +117,21 @@ jobs:
           fi
           test -x "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 
+      # buildozer 1.6.0 нормализует «38.0.0-rc1» в «38.0.0rc1» (PEP 440) и не
+      # находит пакет в sdkmanager, падая на поиске aidl. Ставим стабильный
+      # build-tools заранее — тогда _check_aidl и apksigner находят его сами.
+      - name: Android SDK build-tools
+        run: |
+          SDK="$CACHE/android-sdk"
+          if [ ! -x "$SDK/build-tools/35.0.0/aidl" ]; then
+            mkdir -p "$SDK"
+            SDKM="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -1)"
+            test -x "$SDKM"
+            yes | "$SDKM" --sdk_root="$SDK" "build-tools;35.0.0" >/dev/null || true
+          fi
+          test -x "$SDK/build-tools/35.0.0/aidl"
+          test -x "$SDK/build-tools/35.0.0/apksigner"
+
       # build_apk.sh берёт чистые Python-зависимости (yt-dlp, yandex-music…)
       # из .venv проекта: ставим только их, версиями из poetry.lock.
       - name: Project .venv with vendored packages
