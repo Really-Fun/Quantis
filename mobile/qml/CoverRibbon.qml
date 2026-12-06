@@ -94,6 +94,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: ribbon.tile + 64
         orientation: ListView.Horizontal
+        flickableDirection: Flickable.HorizontalFlick
         spacing: 12
         leftMargin: theme.gutter
         rightMargin: theme.gutter

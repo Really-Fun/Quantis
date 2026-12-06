@@ -71,14 +71,15 @@ Item {
             inputMethodHints: Qt.ImhNoPredictiveText
             EnterKey.type: Qt.EnterKeySearch
             // Enter с русской клавиатуры на Android доходил не всегда, и поиск
-            // молчал: ищем и по мере ввода, через 0,35 с после последней буквы.
+            // молчал: ищем и по мере ввода, через 0,5 с после последней буквы.
             // displayText — с текстом, который клавиатура ещё не зафиксировала.
-            // Какой запрос слать и чей ответ показывать, решает backend
-            // (search_flow): в полёте один запрос, выдача по началу запроса
-            // остаётся на экране, пока печатают дальше.
+            // Во время набора не дёргаем Python-слот на каждую букву: если
+            // фоновый поток поиска (yt-dlp / JSON) держит GIL, синхронный
+            // вызов в Python из onDisplayTextChanged тормозил ввод.
             onDisplayTextChanged: {
                 typing.restart()
-                app.queryEdited(displayText)
+                if (displayText.trim().length === 0)
+                    app.queryEdited("")
             }
             onAccepted: {
                 typing.stop()
@@ -88,8 +89,12 @@ Item {
             Accessible.name: "Поиск музыки"
             Timer {
                 id: typing
-                interval: 350
-                onTriggered: if (query.displayText.trim().length >= 2) app.searchAsYouType(query.displayText)
+                interval: 500
+                onTriggered: {
+                    app.queryEdited(query.displayText)
+                    if (query.displayText.trim().length >= 2)
+                        app.searchAsYouType(query.displayText)
+                }
             }
         }
 

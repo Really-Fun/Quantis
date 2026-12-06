@@ -125,6 +125,7 @@ ApplicationWindow {
         height: window.height * 0.72
         topPadding: window.sheetTop
         bottomPadding: window.sheetBottom
+        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
     }
 
     PlaylistDialog {
@@ -140,6 +141,7 @@ ApplicationWindow {
         width: window.width
         height: window.height * 0.86
         bottomPadding: window.sheetBottom
+        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
     }
 
     PlayerSheet {
@@ -149,6 +151,7 @@ ApplicationWindow {
         height: window.height
         topPadding: window.sheetTop
         bottomPadding: window.sheetBottom
+        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
     }
 
     // Приветствие при первом запуске — поверх всего, пока не пройдено.

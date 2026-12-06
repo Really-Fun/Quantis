@@ -6,6 +6,7 @@ import QtQuick.Controls.Material
 Menu {
     id: menu
     objectName: "trackMenu"
+    z: 2 // выше QueueSheet (z: 1) в слое Overlay
     property string listName
     property int trackIndex: -1
     // app.liked.count — зависимость: пересчитать после лайка где угодно.
@@ -73,6 +74,7 @@ Menu {
     }
     Menu {
         id: toPlaylist
+        z: 3
         title: "В плейлист"
         icon.source: "icons/list-music.svg"
         background: Rectangle { implicitWidth: 248; radius: 14; color: theme.surfaceHigh; border.color: theme.stroke }

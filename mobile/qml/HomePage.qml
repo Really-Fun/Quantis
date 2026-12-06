@@ -54,6 +54,18 @@ Flickable {
     clip: true
     boundsBehavior: Flickable.DragOverBounds
 
+    // После сворачивания приложения на Android Qt иногда не получает
+    // TouchCancel, и Flickable застревает в состоянии перетаскивания.
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive) {
+                page.cancelFlick()
+                page.returnToBounds()
+            }
+        }
+    }
+
     // Подсветка верха страницы цветами играющего трека — та же аврора, что в
     // плеере, только тише; без трека её нет.
     Aurora {
@@ -223,6 +235,7 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 44
                 orientation: ListView.Horizontal
+                flickableDirection: Flickable.HorizontalFlick
                 spacing: 8
                 leftMargin: theme.gutter
                 rightMargin: theme.gutter
@@ -291,6 +304,7 @@ Flickable {
                 Layout.fillWidth: true
                 Layout.preferredHeight: tileHeight
                 orientation: ListView.Horizontal
+                flickableDirection: Flickable.HorizontalFlick
                 spacing: 12
                 leftMargin: theme.gutter
                 rightMargin: theme.gutter

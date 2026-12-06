@@ -1800,6 +1800,8 @@ class AppController(QObject):
     @Slot(str)
     def searchAsYouType(self, query: str) -> None:
         """Поиск по мере ввода: в недавние попадёт, только если из выдачи что-то включат."""
+        if self._flow.edited(query):
+            self._search_gen += 1
         self._search(query, remember=False)
 
     def _search(self, query: str, *, remember: bool) -> None:
@@ -2310,9 +2312,9 @@ class AppController(QObject):
     def _poll_controls(self) -> None:
         """Кнопки плашки: Java складывает нажатия в очередь, забираем здесь."""
         while (command := self._controls.poll()) >= 0:
-            if command == PLAY and not self._is_playing():
+            if command == PLAY and not self.playing:
                 self.toggle()
-            elif command == PAUSE and self._is_playing():
+            elif command == PAUSE and self.playing:
                 self.toggle()
             elif command == NEXT:
                 self.next()

@@ -65,6 +65,7 @@ Drawer {
                 onClicked: queueMenu.popup(more, 0, height)
                 Menu {
                     id: queueMenu
+                    z: 2 // выше QueueSheet (z: 1) в слое Overlay
                     MenuItem {
                         text: "Сохранить как плейлист"
                         Accessible.name: text
