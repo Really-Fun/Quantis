@@ -243,6 +243,7 @@ class MediaControls:
                 cls, "pollShared", "()Ljava/lang/String;", static=True
             )
             self._is_wifi = jni.method_id(cls, "isWifi", "()Z", static=True)
+            self._set_eq = jni.method_id(cls, "setEqPreset", "(I)V", static=True)
             self._release = jni.method_id(cls, "release", "()V", static=True)
             self._animators = jni.method_id(cls, "animatorsEnabled", "()Z", static=True)
             jni.call(
@@ -353,6 +354,22 @@ class MediaControls:
         except Exception:
             log.exception("Не удалось проверить Wi-Fi")
             return False
+
+    def set_eq_preset(self, preset: int) -> None:
+        """Применить пресет эквалайзера (0 — выкл, 1..5 — пресеты)."""
+        jni = self._jni
+        if jni is None:
+            return
+        try:
+            jni.call(
+                _CALL_STATIC_VOID_METHOD_A,
+                None,
+                self._cls,
+                self._set_eq,
+                jni.jvalues(int(preset)),
+            )
+        except Exception:
+            log.exception("Не удалось применить эквалайзер")
 
     def animations_enabled(self) -> bool:
         """False — в системе выключены анимации: пластинка и аврора стоят."""

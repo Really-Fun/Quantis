@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
+import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.ConnectivityManager;
@@ -70,6 +71,19 @@ public final class MediaBridge {
     private static int repeatMode; // 0 — выкл, 1 — всё, 2 — один трек
     private static String coverPath = "";
     private static Bitmap cover;
+    private static Equalizer equalizer;
+    private static int eqPreset = 0;
+
+    // 5 опорных полос (в миллибелах, 100 mB = 1 dB) для пресетов 1..5:
+    // Бас, Вокал, Ночной, Электроника, Рок.
+    private static final int[][] EQ_CURVES = {
+            {0, 0, 0, 0, 0},
+            {450, 250, 0, 50, 100},
+            {-150, 100, 350, 250, 50},
+            {-300, -50, 150, 100, -250},
+            {400, 150, -100, 200, 350},
+            {350, 100, -150, 200, 350},
+    };
 
     private static final String ACTION_LIKE = "org.quantis.mobile.LIKE";
     private static final String ACTION_REPEAT = "org.quantis.mobile.REPEAT";
@@ -192,6 +206,45 @@ public final class MediaBridge {
         return android.animation.ValueAnimator.areAnimatorsEnabled();
     }
 
+    /** Пресет эквалайзера (0 = выкл, 1..5 = Бас/Вокал/Ночной/Электроника/Рок). */
+    public static void setEqPreset(final int preset) {
+        final int clamped = Math.max(0, Math.min(preset, EQ_CURVES.length - 1));
+        main.post(() -> applyEqPreset(clamped));
+    }
+
+    private static void applyEqPreset(int preset) {
+        eqPreset = preset;
+        if (preset == 0) {
+            if (equalizer != null) {
+                try {
+                    equalizer.setEnabled(false);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Не удалось выключить эквалайзер", e);
+                }
+            }
+            return;
+        }
+        try {
+            if (equalizer == null) {
+                equalizer = new Equalizer(0, 0);
+            }
+            short bands = equalizer.getNumberOfBands();
+            short[] range = equalizer.getBandLevelRange();
+            if (bands <= 0 || range == null || range.length < 2) {
+                return;
+            }
+            int[] curve = EQ_CURVES[preset];
+            for (short i = 0; i < bands; i++) {
+                int idx = bands == 1 ? 0 : (i * (curve.length - 1)) / (bands - 1);
+                int level = Math.max(range[0], Math.min(range[1], curve[idx]));
+                equalizer.setBandLevel(i, (short) level);
+            }
+            equalizer.setEnabled(true);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Эквалайзер недоступен на устройстве", e);
+        }
+    }
+
     /** Следующая команда кнопок или NONE. */
     public static long poll() {
         Long command = commands.poll();
@@ -277,6 +330,13 @@ public final class MediaBridge {
                 session.setActive(false);
                 session.release();
                 session = null;
+            }
+            if (equalizer != null) {
+                try {
+                    equalizer.release();
+                } catch (RuntimeException ignored) {
+                }
+                equalizer = null;
             }
         });
     }

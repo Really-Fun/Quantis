@@ -204,6 +204,46 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
+            // --- Звук и воспроизведение --------------------------------------
+            SectionLabel { text: "Звук и воспроизведение" }
+            Text {
+                Layout.fillWidth: true
+                text: "Эквалайзер (Android)"
+                color: theme.text
+                font.family: theme.ui
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: [
+                        { id: 0, label: "Обычный" },
+                        { id: 1, label: "Бас" },
+                        { id: 2, label: "Вокал" },
+                        { id: 3, label: "Ночной" },
+                        { id: 4, label: "Электроника" },
+                        { id: 5, label: "Рок" }
+                    ]
+                    delegate: PillButton {
+                        required property var modelData
+                        text: modelData.label
+                        compact: true
+                        variant: app.eqPreset === modelData.id ? "filled" : "outlined"
+                        onClicked: app.setEqPreset(modelData.id)
+                    }
+                }
+            }
+            OnboardingCard {
+                title: "Автофоллбэк на YouTube"
+                subtitle: "Если трек из Яндекса или SoundCloud недоступен — найти замену на YouTube"
+                iconName: "play"
+                tone: theme.youtube
+                selected: app.autoFallbackYoutube
+                onClicked: app.setAutoFallbackYoutube(!app.autoFallbackYoutube)
+            }
+
             // --- Умный офлайн-кэш --------------------------------------------
             SectionLabel { text: "Умный офлайн-кэш" }
             Text {

@@ -16,9 +16,11 @@ Menu {
     // 0 — не скачан, 1 — качается, 2 — скачан; пересчёт при открытии меню.
     property int downloadState: 0
     property bool canRadio: false
+    property bool canFallback: false
     onAboutToShow: {
         downloadState = app.downloadStateFrom(listName, trackIndex)
         canRadio = app.canRadioFrom(listName, trackIndex)
+        canFallback = app.canYoutubeFallbackFrom(listName, trackIndex)
     }
 
     Material.background: theme.surfaceHigh
@@ -44,6 +46,13 @@ Menu {
         text: "Играть следующим"
         icon.source: "icons/play-next.svg"
         onTriggered: app.playNextFrom(menu.listName, menu.trackIndex)
+    }
+    MenuItem {
+        text: "Найти на YouTube"
+        icon.source: "icons/search.svg"
+        visible: menu.canFallback
+        height: visible ? implicitHeight : 0
+        onTriggered: app.findOnYoutubeFrom(menu.listName, menu.trackIndex)
     }
     MenuItem {
         text: "Радио по треку"

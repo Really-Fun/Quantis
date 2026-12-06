@@ -149,3 +149,33 @@ def test_pinning_already_cached_track_promotes_it(tmp_path):
     # Повторный автокэш не должен «раззакреплять» трек.
     store.add(track, "youtube_promo.m4a", pinned=False)
     assert store.is_pinned(track)
+
+
+# --- автофоллбэк на YouTube -----------------------------------------------
+
+
+def test_youtube_fallback_avoids_covers_and_prefers_close_duration(monkeypatch):
+    orig = sources.Result(
+        sources.YANDEX, "123", "Numb", "Linkin Park", 187, cover="https://cover"
+    )
+    candidates = [
+        sources.Result(sources.YOUTUBE, "cov1", "Linkin Park - Numb (slowed + reverb)", "Ch", 210),
+        sources.Result(sources.YOUTUBE, "kar1", "Numb karaoke version", "Ch", 186),
+        sources.Result(sources.YOUTUBE, "ok1", "Linkin Park - Numb (Official)", "LP", 188),
+        sources.Result(sources.YOUTUBE, "long1", "Linkin Park - Numb 1 hour loop", "Ch", 3600),
+    ]
+    monkeypatch.setattr(sources, "search_youtube", lambda _q: candidates)
+
+    found = sources.find_youtube_fallback(orig)
+    assert found is not None
+    assert found.source == sources.YOUTUBE
+    assert found.track_id == "ok1"
+    assert found.title == "Numb"
+    assert found.artist == "Linkin Park"
+    assert found.cover == "https://cover"
+
+
+def test_youtube_fallback_returns_none_when_empty(monkeypatch):
+    orig = sources.Result(sources.SOUNDCLOUD, "sc1", "Rare Track", "Artist", 120)
+    monkeypatch.setattr(sources, "search_youtube", lambda _q: [])
+    assert sources.find_youtube_fallback(orig) is None

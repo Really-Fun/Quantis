@@ -846,3 +846,35 @@ def soundcloud_track(url: str) -> Result:
         duration=int(info.get("duration") or 0),
         cover=_soundcloud_cover(info),
     )
+
+
+_BAD_FALLBACK_WORDS = ("cover", "кавер", "karaoke", "караоке", "slowed", "reverb", "8d", "nightcore")
+
+
+def find_youtube_fallback(track: Result) -> Result | None:
+    """Найти замену недоступному треку на YouTube по исполнителю и названию."""
+    query = f"{track.artist} - {track.title}".strip(" -") if track.artist else track.title.strip()
+    if not query:
+        return None
+    candidates = search_youtube(query)
+    if not candidates:
+        return None
+    orig_low = track.title.casefold()
+
+    def score(cand: Result) -> tuple[int, int]:
+        cand_low = cand.title.casefold()
+        penalty = sum(
+            1 for w in _BAD_FALLBACK_WORDS if w in cand_low and w not in orig_low
+        )
+        dur_diff = abs(cand.duration - track.duration) if (track.duration > 0 and cand.duration > 0) else 0
+        return (penalty, dur_diff)
+
+    best = min(candidates[:6], key=score)
+    return Result(
+        source=YOUTUBE,
+        track_id=best.track_id,
+        title=track.title or best.title,
+        artist=track.artist or best.artist,
+        duration=best.duration or track.duration,
+        cover=track.cover or best.cover,
+    )

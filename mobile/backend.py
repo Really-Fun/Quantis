@@ -78,6 +78,8 @@ MOTION_KEY = "ui/motion"  # живой интерфейс: аврора, пла�
 SMART_CACHE_MB_KEY = "offline/smart_cache_mb"  # лимит умного автокэша (0 = выкл)
 AUTO_CACHE_LIKED_WIFI_KEY = "offline/auto_cache_liked_wifi"  # автокэш «Любимого» по Wi-Fi
 SMART_CACHE_AFTER_MS = 15_000  # автокэшируем трек после 15 с прослушивания
+AUTO_FALLBACK_KEY = "playback/auto_fallback_youtube"  # автозамена на YouTube
+EQ_PRESET_KEY = "audio/eq_preset"  # 0 = обычный, 1..5 = пресеты эквалайзера
 # Подпись источника в плашке шторки.
 SOURCE_LABELS = {YANDEX: "Яндекс Музыка", YOUTUBE: "YouTube", SOUNDCLOUD: "SoundCloud"}
 HOME_REFRESH_S = 1800
@@ -336,6 +338,7 @@ class AppController(QObject):
     statsChanged = Signal()
     statsReady = Signal(int, object)
     smartCacheChanged = Signal()
+    audioSettingsChanged = Signal()
     sharedCollectionRequested = Signal(str, str, str)
     sharedSearchRequested = Signal(str)
 
@@ -389,6 +392,13 @@ class AppController(QObject):
         self._cache_queue: list[Result] = []
         self._cache_active: Result | None = None
         self._cache_armed_for: Result | None = None
+        self._auto_fallback = bool(
+            self._settings.value(AUTO_FALLBACK_KEY, True, type=bool)
+        )
+        self._eq_preset = max(
+            0, min(5, int(self._settings.value(EQ_PRESET_KEY, 0, type=int)))
+        )
+        self._fallback_tried: Result | None = None
         self._dl_failed = 0
         # Свои плейлисты: [{"id", "name", "tracks": [Result…]}], открытый — в
         # модели "playlist".
@@ -472,6 +482,8 @@ class AppController(QObject):
         self._proxy = StreamProxy(art.cache_root())
         self._stream_retries = 0  # повторы после обрыва сети, на трек
         self._controls = MediaControls()
+        if self._eq_preset > 0:
+            self._controls.set_eq_preset(self._eq_preset)
         self._animations = self._controls.animations_enabled()
         self._motion = self._settings.value(MOTION_KEY, True, type=bool)
         self._onboarded = self._settings.value(ONBOARDED_KEY, False, type=bool)
@@ -1023,6 +1035,69 @@ class AppController(QObject):
             self._refresh_offline()
         self.smartCacheChanged.emit()
         self._flash("Кэш очищен" if removed else "Кэш уже пуст")
+
+    # --- звук: эквалайзер и автофоллбэк на YouTube -------------------------
+
+    @Property(int, notify=audioSettingsChanged)
+    def eqPreset(self) -> int:
+        return self._eq_preset
+
+    @Slot(int)
+    def setEqPreset(self, preset: int) -> None:
+        preset = max(0, min(5, int(preset)))
+        if preset == self._eq_preset:
+            return
+        self._eq_preset = preset
+        self._settings.setValue(EQ_PRESET_KEY, preset)
+        self._controls.set_eq_preset(preset)
+        self.audioSettingsChanged.emit()
+
+    @Property(bool, notify=audioSettingsChanged)
+    def autoFallbackYoutube(self) -> bool:
+        return self._auto_fallback
+
+    @Slot(bool)
+    def setAutoFallbackYoutube(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._auto_fallback:
+            return
+        self._auto_fallback = enabled
+        self._settings.setValue(AUTO_FALLBACK_KEY, enabled)
+        self.audioSettingsChanged.emit()
+
+    @Slot(str, int, result=bool)
+    def canYoutubeFallbackFrom(self, name: str, row: int) -> bool:
+        item = self._item(name, row)
+        return item is not None and item.source != YOUTUBE
+
+    @Slot(str, int)
+    def findOnYoutubeFrom(self, name: str, row: int) -> None:
+        """Вручную найти замену треку на YouTube и сразу включить её."""
+        item = self._item(name, row)
+        if item is None:
+            return
+        if sources.youtube_limit.minutes():
+            self._flash("YouTube сейчас на паузе из-за лимита")
+            return
+        self._flash("Ищем на YouTube…")
+
+        def done(found: Result | None) -> None:
+            if found is None:
+                self._flash("На YouTube не нашлось")
+                return
+            self._wave = None
+            self._wave_name = ""
+            self.waveChanged.emit()
+            self._queue = [found]
+            self._queue_model.set_items(self._queue)
+            self._play_at(0)
+
+        self._run(
+            sources.find_youtube_fallback,
+            (item,),
+            done,
+            lambda err: self._flash(f"Не удалось найти на YouTube: {err}"),
+        )
 
     def _enqueue_auto_cache(self, track: Result) -> None:
         if self._smart_cache_mb <= 0:
@@ -2118,6 +2193,7 @@ class AppController(QObject):
         self._current = row
         self._planned_next = None
         self._retried = None
+        self._fallback_tried = None
         self._stream_retries = 0
         self._wants_play = True
         self._loading = True
@@ -2190,6 +2266,48 @@ class AppController(QObject):
             self._prefetch_result(target, self._prefetch.generation)
 
     def _on_resolve_failed(self, text: str) -> None:
+        current = self._track()
+        if (
+            self._auto_fallback
+            and current is not None
+            and current.source != YOUTUBE
+            and self._fallback_tried != current
+            and not sources.youtube_limit.minutes()
+        ):
+            self._fallback_tried = current
+            gen = self._features.generation
+            row = self._current
+            self._set_status("Ищем замену на YouTube…")
+
+            def found_cb(found: Result | None) -> None:
+                if gen != self._features.generation or not (0 <= row < len(self._queue)):
+                    return
+                if self._queue[row] != current:
+                    return
+                if found is None:
+                    self._finish_resolve_failed(text)
+                    return
+                self._queue[row] = found
+                self._queue_model.set_items(self._queue)
+                self.trackChanged.emit()
+                self._flash("Играем замену с YouTube")
+                self._run(
+                    sources.resolve,
+                    (found, self._token, self._proxy),
+                    lambda url: self._on_resolved(gen, url),
+                    lambda err: self._finish_resolve_failed(err) if gen == self._features.generation else None,
+                )
+
+            self._run(
+                sources.find_youtube_fallback,
+                (current,),
+                found_cb,
+                lambda _err: self._finish_resolve_failed(text) if gen == self._features.generation else None,
+            )
+            return
+        self._finish_resolve_failed(text)
+
+    def _finish_resolve_failed(self, text: str) -> None:
         self._loading = False
         self._wants_play = False
         self._set_status(text)
