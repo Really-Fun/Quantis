@@ -72,11 +72,11 @@ Flickable {
         width: page.width
         height: 560
         y: -page.contentY * 0.4 // лёгкий параллакс при прокрутке
-        visible: app.hasTrack
+        visible: app.hasTrack && Qt.application.state === Qt.ApplicationActive
         opacity: 0.8
         topFade: 96
         fadeOut: true
-        active: app.playing && !app.loading
+        active: app.playing && !app.loading && Qt.application.state === Qt.ApplicationActive
     }
 
     ColumnLayout {
@@ -138,7 +138,7 @@ Flickable {
                     x: 36; y: 2
                     width: 100; height: 100
                     cover: app.cover
-                    spinning: app.playing && !app.loading
+                    spinning: app.playing && !app.loading && Qt.application.state === Qt.ApplicationActive
                 }
                 CoverArt {
                     width: 104; height: 104

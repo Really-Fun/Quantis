@@ -21,8 +21,8 @@ Drawer {
         color: theme.bg
         Aurora {
             anchors.fill: parent
-            visible: sheet.position > 0
-            active: sheet.live
+            visible: sheet.position > 0 && Qt.application.state === Qt.ApplicationActive
+            active: sheet.live && Qt.application.state === Qt.ApplicationActive
             flash: record.scratching ? 1.45 : 1
         }
     }
@@ -81,7 +81,7 @@ Drawer {
                     x: sheet.live ? deck.coverSize * 0.45 : deck.coverSize * 0.03
                     Behavior on x { NumberAnimation { duration: 560; easing.type: Easing.OutCubic } }
                     cover: app.cover
-                    spinning: sheet.live && sheet.opened
+                    spinning: sheet.live && sheet.opened && Qt.application.state === Qt.ApplicationActive
                     scratchable: true
                     exposedFromX: deck.coverSize - x
                 }

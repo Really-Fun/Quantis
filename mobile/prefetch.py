@@ -29,11 +29,11 @@ class Prefetch:
     def due(self, target, position, duration):
         if target == self.target or self._since is None:
             return False
-        if target.source == sources.YOUTUBE or duration <= 0:
-            delay = 3 if target.source == sources.YOUTUBE else 20
-            if self._elapsed + (self._clock() - self._since) < delay:
-                return False
-        elif duration - position > 35000:
+        # Предзагружаем следующий трек уже через 3 с (SoundCloud — 5 с), чтобы
+        # переключение по кнопке «Дальше» (в плеере, шторке или на виджете)
+        # срабатывало мгновенно, без ожидания конца текущего трека.
+        delay = 5 if target.source == sources.SOUNDCLOUD else 3
+        if self._elapsed + (self._clock() - self._since) < delay:
             return False
         self.target = target
         return True

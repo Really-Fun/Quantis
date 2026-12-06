@@ -405,6 +405,7 @@ class AppController(QObject):
         self._cache_queue: list[Result] = []
         self._cache_active: Result | None = None
         self._cache_armed_for: Result | None = None
+        self._cache_failed: set[tuple[str, str]] = set()
         self._auto_fallback = bool(
             self._settings.value(AUTO_FALLBACK_KEY, True, type=bool)
         )
@@ -508,7 +509,7 @@ class AppController(QObject):
         self._motion = self._settings.value(MOTION_KEY, True, type=bool)
         self._onboarded = self._settings.value(ONBOARDED_KEY, False, type=bool)
         self._controls_timer = QTimer(self)
-        self._controls_timer.setInterval(400)
+        self._controls_timer.setInterval(120)
         self._controls_timer.timeout.connect(self._poll_controls)
         self._controls_timer.timeout.connect(lambda: self._prefetch_tick(self.position))
         self._controls_timer.start()
@@ -1216,6 +1217,8 @@ class AppController(QObject):
             return
         if self._offline.has(track) or self._is_downloading(track):
             return
+        if (track.source, track.track_id) in self._cache_failed:
+            return
         if self._cache_active == track or track in self._cache_queue:
             return
         self._cache_queue.append(track)
@@ -1233,6 +1236,8 @@ class AppController(QObject):
         for item in self._liked.items():
             if added >= 5:
                 break
+            if (item.source, item.track_id) in self._cache_failed:
+                continue
             if not self._offline.has(item) and not self._is_downloading(item):
                 if self._cache_active != item and item not in self._cache_queue:
                     self._cache_queue.append(item)
@@ -1263,6 +1268,7 @@ class AppController(QObject):
 
         def failed(_text: str) -> None:
             self._cache_active = None
+            self._cache_failed.add((item.source, item.track_id))
             self._pump_auto_cache()
 
         self._run(self._offline.download, (item, self._token), done, failed)

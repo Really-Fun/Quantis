@@ -455,6 +455,8 @@ public final class MediaBridge {
             nm.createNotificationChannel(channel);
         }
         session = new MediaSession(ctx, "Quantis");
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
+                | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
@@ -497,6 +499,7 @@ public final class MediaBridge {
             public void onReceive(Context c, Intent intent) {
                 long command = intent.getLongExtra(EXTRA, NONE);
                 if (command != NONE) {
+                    Log.i(TAG, "broadcast cmd=" + command);
                     commands.add(command);
                 }
             }

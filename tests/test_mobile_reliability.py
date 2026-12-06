@@ -90,8 +90,8 @@ def test_download_options_follow_proxy_and_invalidate_cache(monkeypatch):
     ("source", "length", "threshold"),
     [
         ("youtube", 90000, 3000),
-        ("yandex", 90000, 55000),
-        ("soundcloud", 0, 20000),
+        ("yandex", 90000, 3000),
+        ("soundcloud", 0, 5000),
     ],
 )
 def test_prefetch_follows_playback_once(source, length, threshold):
