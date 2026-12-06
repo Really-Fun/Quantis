@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
+import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -72,18 +73,7 @@ public final class MediaBridge {
     private static String coverPath = "";
     private static Bitmap cover;
     private static Equalizer equalizer;
-    private static int eqPreset = 0;
-
-    // 5 опорных полос (в миллибелах, 100 mB = 1 dB) для пресетов 1..5:
-    // Бас, Вокал, Ночной, Электроника, Рок.
-    private static final int[][] EQ_CURVES = {
-            {0, 0, 0, 0, 0},
-            {450, 250, 0, 50, 100},
-            {-150, 100, 350, 250, 50},
-            {-300, -50, 150, 100, -250},
-            {400, 150, -100, 200, 350},
-            {350, 100, -150, 200, 350},
-    };
+    private static BassBoost bassBoost;
 
     private static final String ACTION_LIKE = "org.quantis.mobile.LIKE";
     private static final String ACTION_REPEAT = "org.quantis.mobile.REPEAT";
@@ -206,20 +196,33 @@ public final class MediaBridge {
         return android.animation.ValueAnimator.areAnimatorsEnabled();
     }
 
-    /** Пресет эквалайзера (0 = выкл, 1..5 = Бас/Вокал/Ночной/Электроника/Рок). */
-    public static void setEqPreset(final int preset) {
-        final int clamped = Math.max(0, Math.min(preset, EQ_CURVES.length - 1));
-        main.post(() -> applyEqPreset(clamped));
+    /** 5-полосный эквалайзер (миллибелы, 100 mB = 1 dB) + BassBoost (0..1000). */
+    public static void setEqualizer(
+            final boolean enabled,
+            final int b0,
+            final int b1,
+            final int b2,
+            final int b3,
+            final int b4,
+            final int bassStrength) {
+        final int[] curve = {b0, b1, b2, b3, b4};
+        final int bass = Math.max(0, Math.min(1000, bassStrength));
+        main.post(() -> applyEqualizer(enabled, curve, bass));
     }
 
-    private static void applyEqPreset(int preset) {
-        eqPreset = preset;
-        if (preset == 0) {
+    private static void applyEqualizer(boolean enabled, int[] curve, int bass) {
+        if (!enabled) {
             if (equalizer != null) {
                 try {
                     equalizer.setEnabled(false);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "Не удалось выключить эквалайзер", e);
+                }
+            }
+            if (bassBoost != null) {
+                try {
+                    bassBoost.setEnabled(false);
+                } catch (RuntimeException ignored) {
                 }
             }
             return;
@@ -230,18 +233,35 @@ public final class MediaBridge {
             }
             short bands = equalizer.getNumberOfBands();
             short[] range = equalizer.getBandLevelRange();
-            if (bands <= 0 || range == null || range.length < 2) {
-                return;
+            if (bands > 0 && range != null && range.length >= 2) {
+                for (short i = 0; i < bands; i++) {
+                    float pos = bands == 1 ? 0f : (float) i * (curve.length - 1) / (bands - 1);
+                    int lo = (int) Math.floor(pos);
+                    int hi = Math.min(curve.length - 1, lo + 1);
+                    float frac = pos - lo;
+                    int raw = Math.round(curve[lo] + (curve[hi] - curve[lo]) * frac);
+                    int level = Math.max(range[0], Math.min(range[1], raw));
+                    equalizer.setBandLevel(i, (short) level);
+                }
+                equalizer.setEnabled(true);
             }
-            int[] curve = EQ_CURVES[preset];
-            for (short i = 0; i < bands; i++) {
-                int idx = bands == 1 ? 0 : (i * (curve.length - 1)) / (bands - 1);
-                int level = Math.max(range[0], Math.min(range[1], curve[idx]));
-                equalizer.setBandLevel(i, (short) level);
-            }
-            equalizer.setEnabled(true);
         } catch (RuntimeException e) {
             Log.w(TAG, "Эквалайзер недоступен на устройстве", e);
+        }
+        try {
+            if (bass > 0) {
+                if (bassBoost == null) {
+                    bassBoost = new BassBoost(0, 0);
+                }
+                if (bassBoost.getStrengthSupported()) {
+                    bassBoost.setStrength((short) bass);
+                }
+                bassBoost.setEnabled(true);
+            } else if (bassBoost != null) {
+                bassBoost.setEnabled(false);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "BassBoost недоступен на устройстве", e);
         }
     }
 
@@ -337,6 +357,13 @@ public final class MediaBridge {
                 } catch (RuntimeException ignored) {
                 }
                 equalizer = null;
+            }
+            if (bassBoost != null) {
+                try {
+                    bassBoost.release();
+                } catch (RuntimeException ignored) {
+                }
+                bassBoost = null;
             }
         });
     }

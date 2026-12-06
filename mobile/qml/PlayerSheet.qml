@@ -274,6 +274,12 @@ Drawer {
                 onClicked: app.startRadio()
             }
             IconButton {
+                iconName: "sliders"
+                label: "Эквалайзер"
+                tint: app.eqEnabled ? theme.accentCyan : theme.text
+                onClicked: equalizerSheet.open()
+            }
+            IconButton {
                 iconName: "lyrics"
                 label: "Текст песни"
                 onClicked: lyricsSheet.open()

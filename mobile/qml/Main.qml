@@ -144,6 +144,17 @@ ApplicationWindow {
         onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
     }
 
+    EqualizerSheet {
+        id: equalizerSheet
+        objectName: "equalizerSheet"
+        z: 1
+        width: window.width
+        height: window.height
+        topPadding: window.sheetTop
+        bottomPadding: window.sheetBottom
+        onClosed: if (window.tab === 0) { homePage.cancelFlick(); homePage.returnToBounds() }
+    }
+
     PlayerSheet {
         id: player
         objectName: "playerSheet"
@@ -186,6 +197,9 @@ ApplicationWindow {
     onClosing: function (close) {
         if (onboarding.item) {
             close.accepted = !onboarding.item.back() // на первом экране — выйти
+        } else if (equalizerSheet.opened) {
+            close.accepted = false
+            equalizerSheet.close()
         } else if (lyricsSheet.opened) {
             close.accepted = false
             lyricsSheet.close()

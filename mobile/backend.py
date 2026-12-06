@@ -79,7 +79,20 @@ SMART_CACHE_MB_KEY = "offline/smart_cache_mb"  # лимит умного авт�
 AUTO_CACHE_LIKED_WIFI_KEY = "offline/auto_cache_liked_wifi"  # автокэш «Любимого» по Wi-Fi
 SMART_CACHE_AFTER_MS = 15_000  # автокэшируем трек после 15 с прослушивания
 AUTO_FALLBACK_KEY = "playback/auto_fallback_youtube"  # автозамена на YouTube
-EQ_PRESET_KEY = "audio/eq_preset"  # 0 = обычный, 1..5 = пресеты эквалайзера
+EQ_ENABLED_KEY = "audio/eq_enabled"  # эквалайзер включён
+EQ_PRESET_KEY = "audio/eq_preset"  # -1 = свой, 0 = обычный, 1..5 = пресеты
+EQ_BANDS_KEY = "audio/eq_bands"  # 5 полос в дБ (-10..+10)
+EQ_BASS_KEY = "audio/eq_bass"  # усиление баса 0..100%
+
+# Пресеты: id -> (название, [60 Гц, 230 Гц, 910 Гц, 3.6 кГц, 14 кГц] в дБ, бас %)
+EQ_PRESETS: dict[int, tuple[str, list[int], int]] = {
+    0: ("Обычный", [0, 0, 0, 0, 0], 0),
+    1: ("Бас", [5, 3, 0, 1, 1], 45),
+    2: ("Вокал", [-2, 1, 4, 3, 1], 0),
+    3: ("Ночной", [-3, -1, 2, 1, -3], 0),
+    4: ("Электроника", [5, 2, -1, 3, 4], 35),
+    5: ("Рок", [4, 2, -2, 3, 4], 20),
+}
 # Подпись источника в плашке шторки.
 SOURCE_LABELS = {YANDEX: "Яндекс Музыка", YOUTUBE: "YouTube", SOUNDCLOUD: "SoundCloud"}
 HOME_REFRESH_S = 1800
@@ -395,8 +408,15 @@ class AppController(QObject):
         self._auto_fallback = bool(
             self._settings.value(AUTO_FALLBACK_KEY, True, type=bool)
         )
+        self._eq_enabled = bool(
+            self._settings.value(EQ_ENABLED_KEY, False, type=bool)
+        )
         self._eq_preset = max(
-            0, min(5, int(self._settings.value(EQ_PRESET_KEY, 0, type=int)))
+            -1, min(5, int(self._settings.value(EQ_PRESET_KEY, 0, type=int)))
+        )
+        self._eq_bands = self._load_eq_bands()
+        self._eq_bass = max(
+            0, min(100, int(self._settings.value(EQ_BASS_KEY, 0, type=int)))
         )
         self._fallback_tried: Result | None = None
         self._dl_failed = 0
@@ -482,8 +502,8 @@ class AppController(QObject):
         self._proxy = StreamProxy(art.cache_root())
         self._stream_retries = 0  # повторы после обрыва сети, на трек
         self._controls = MediaControls()
-        if self._eq_preset > 0:
-            self._controls.set_eq_preset(self._eq_preset)
+        if self._eq_enabled:
+            self._apply_equalizer()
         self._animations = self._controls.animations_enabled()
         self._motion = self._settings.value(MOTION_KEY, True, type=bool)
         self._onboarded = self._settings.value(ONBOARDED_KEY, False, type=bool)
@@ -1038,18 +1058,108 @@ class AppController(QObject):
 
     # --- звук: эквалайзер и автофоллбэк на YouTube -------------------------
 
+    def _load_eq_bands(self) -> list[int]:
+        try:
+            raw = json.loads(str(self._settings.value(EQ_BANDS_KEY, "[]") or "[]"))
+            if isinstance(raw, list) and len(raw) == 5:
+                return [max(-10, min(10, int(v))) for v in raw]
+        except (ValueError, TypeError):
+            pass
+        return list(EQ_PRESETS.get(self._eq_preset, EQ_PRESETS[0])[1])
+
+    def _apply_equalizer(self) -> None:
+        self._controls.set_equalizer(
+            self._eq_enabled,
+            [b * 100 for b in self._eq_bands],
+            self._eq_bass * 10,
+        )
+
+    def _save_equalizer(self) -> None:
+        self._settings.setValue(EQ_ENABLED_KEY, self._eq_enabled)
+        self._settings.setValue(EQ_PRESET_KEY, self._eq_preset)
+        self._settings.setValue(EQ_BANDS_KEY, json.dumps(self._eq_bands))
+        self._settings.setValue(EQ_BASS_KEY, self._eq_bass)
+
+    @Property(bool, notify=audioSettingsChanged)
+    def eqEnabled(self) -> bool:
+        return self._eq_enabled
+
     @Property(int, notify=audioSettingsChanged)
     def eqPreset(self) -> int:
         return self._eq_preset
 
+    @Property(str, notify=audioSettingsChanged)
+    def eqLabel(self) -> str:
+        if not self._eq_enabled:
+            return "Выключен"
+        if self._eq_preset in EQ_PRESETS:
+            return EQ_PRESETS[self._eq_preset][0]
+        return "Свой"
+
+    @Property("QVariantList", notify=audioSettingsChanged)
+    def eqBands(self) -> list[int]:
+        return list(self._eq_bands)
+
+    @Property(int, notify=audioSettingsChanged)
+    def eqBass(self) -> int:
+        return self._eq_bass
+
+    @Slot(bool)
+    def setEqEnabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._eq_enabled:
+            return
+        self._eq_enabled = enabled
+        self._save_equalizer()
+        self._apply_equalizer()
+        self.audioSettingsChanged.emit()
+
     @Slot(int)
     def setEqPreset(self, preset: int) -> None:
-        preset = max(0, min(5, int(preset)))
-        if preset == self._eq_preset:
+        if preset not in EQ_PRESETS:
             return
+        _name, bands, bass = EQ_PRESETS[preset]
         self._eq_preset = preset
-        self._settings.setValue(EQ_PRESET_KEY, preset)
-        self._controls.set_eq_preset(preset)
+        self._eq_bands = list(bands)
+        self._eq_bass = bass
+        self._eq_enabled = True
+        self._save_equalizer()
+        self._apply_equalizer()
+        self.audioSettingsChanged.emit()
+
+    @Slot(int, int)
+    def setEqBand(self, index: int, db: int) -> None:
+        if not 0 <= index < 5:
+            return
+        clamped = max(-10, min(10, int(db)))
+        if self._eq_bands[index] == clamped and self._eq_enabled and self._eq_preset == -1:
+            return
+        self._eq_bands[index] = clamped
+        self._eq_preset = -1
+        self._eq_enabled = True
+        self._save_equalizer()
+        self._apply_equalizer()
+        self.audioSettingsChanged.emit()
+
+    @Slot(int)
+    def setEqBass(self, percent: int) -> None:
+        clamped = max(0, min(100, int(percent)))
+        if self._eq_bass == clamped and self._eq_enabled and self._eq_preset == -1:
+            return
+        self._eq_bass = clamped
+        self._eq_preset = -1
+        self._eq_enabled = True
+        self._save_equalizer()
+        self._apply_equalizer()
+        self.audioSettingsChanged.emit()
+
+    @Slot()
+    def resetEqualizer(self) -> None:
+        self._eq_preset = 0
+        self._eq_bands = [0, 0, 0, 0, 0]
+        self._eq_bass = 0
+        self._save_equalizer()
+        self._apply_equalizer()
         self.audioSettingsChanged.emit()
 
     @Property(bool, notify=audioSettingsChanged)

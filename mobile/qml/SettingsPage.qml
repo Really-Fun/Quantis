@@ -206,34 +206,12 @@ Item {
 
             // --- Звук и воспроизведение --------------------------------------
             SectionLabel { text: "Звук и воспроизведение" }
-            Text {
-                Layout.fillWidth: true
-                text: "Эквалайзер (Android)"
-                color: theme.text
-                font.family: theme.ui
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 8
-                Repeater {
-                    model: [
-                        { id: 0, label: "Обычный" },
-                        { id: 1, label: "Бас" },
-                        { id: 2, label: "Вокал" },
-                        { id: 3, label: "Ночной" },
-                        { id: 4, label: "Электроника" },
-                        { id: 5, label: "Рок" }
-                    ]
-                    delegate: PillButton {
-                        required property var modelData
-                        text: modelData.label
-                        compact: true
-                        variant: app.eqPreset === modelData.id ? "filled" : "outlined"
-                        onClicked: app.setEqPreset(modelData.id)
-                    }
-                }
+            LinkRow {
+                iconName: "sliders"
+                caption: "Эквалайзер"
+                hint: app.eqEnabled ? (app.eqLabel + (app.eqBass > 0 ? " · бас +" + app.eqBass + "%" : "")) : "Выключен"
+                hintColor: app.eqEnabled ? theme.accentInk : theme.textDim
+                onClicked: equalizerSheet.open()
             }
             OnboardingCard {
                 title: "Автофоллбэк на YouTube"

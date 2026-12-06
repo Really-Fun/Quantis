@@ -243,7 +243,7 @@ class MediaControls:
                 cls, "pollShared", "()Ljava/lang/String;", static=True
             )
             self._is_wifi = jni.method_id(cls, "isWifi", "()Z", static=True)
-            self._set_eq = jni.method_id(cls, "setEqPreset", "(I)V", static=True)
+            self._set_eq = jni.method_id(cls, "setEqualizer", "(ZIIIIII)V", static=True)
             self._release = jni.method_id(cls, "release", "()V", static=True)
             self._animators = jni.method_id(cls, "animatorsEnabled", "()Z", static=True)
             jni.call(
@@ -355,18 +355,29 @@ class MediaControls:
             log.exception("Не удалось проверить Wi-Fi")
             return False
 
-    def set_eq_preset(self, preset: int) -> None:
-        """Применить пресет эквалайзера (0 — выкл, 1..5 — пресеты)."""
+    def set_equalizer(
+        self, enabled: bool, bands_mb: list[int], bass_strength: int = 0
+    ) -> None:
+        """Применить 5-полосный эквалайзер (миллибелы) и BassBoost (0..1000)."""
         jni = self._jni
         if jni is None:
             return
+        vals = (list(bands_mb) + [0, 0, 0, 0, 0])[:5]
         try:
             jni.call(
                 _CALL_STATIC_VOID_METHOD_A,
                 None,
                 self._cls,
                 self._set_eq,
-                jni.jvalues(int(preset)),
+                jni.jvalues(
+                    int(bool(enabled)),
+                    int(vals[0]),
+                    int(vals[1]),
+                    int(vals[2]),
+                    int(vals[3]),
+                    int(vals[4]),
+                    int(bass_strength),
+                ),
             )
         except Exception:
             log.exception("Не удалось применить эквалайзер")
