@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
-from typing import Callable
+from time import monotonic
+from typing import TYPE_CHECKING, Callable
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from quantis.player.volume import output_percent
+
+if TYPE_CHECKING:
+    from quantis.player.equalizer import EqualizerState
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +79,12 @@ class VlcMediaEngine:
         self._bridge = _VlcBridge()
         self._volume = 80
         self._duck_gain = 1.0
+        self._fade_in_gain = 1.0
+        self._crossfade_ms = 0
+        self._fade_timer: QTimer | None = None
+        self._fade_started_at = 0.0
+        self._fade_duration_ms = 0
+        self._vlc_eq = None
         self._apply_output_volume()
 
         self._playing_cbs: list[Callable[[], None]] = []
@@ -155,10 +166,74 @@ class VlcMediaEngine:
             cache = 100.0
         self._buffering = cache < 100.0
 
-    def play_media(self, source: str) -> None:
+    def supports_native_equalizer(self) -> bool:
+        return True
+
+    def set_equalizer(self, state: EqualizerState) -> None:
+        """Нативный 10-полосный эквалайзер libVLC в реальном времени."""
+        try:
+            if not state.is_active:
+                self._player.set_equalizer(None)
+                if self._vlc_eq is not None:
+                    self._vlc_eq.release()
+                    self._vlc_eq = None
+                return
+            eq = self._vlc.AudioEqualizer()
+            eq.set_preamp(float(state.preamp))
+            for idx, gain in enumerate(state.bands[:10]):
+                eq.set_amp_at_index(float(gain), idx)
+            self._player.set_equalizer(eq)
+            old_eq = self._vlc_eq
+            self._vlc_eq = eq
+            if old_eq is not None:
+                old_eq.release()
+        except Exception:
+            logger.debug("VLC AudioEqualizer failed", exc_info=True)
+
+    def set_crossfade_ms(self, ms: int) -> None:
+        self._crossfade_ms = max(0, min(12_000, int(ms)))
+        if self._crossfade_ms == 0:
+            self._finish_fade()
+
+    def _start_fade_in(self) -> None:
+        self._fade_duration_ms = min(self._crossfade_ms, 3000)
+        if self._fade_duration_ms <= 0:
+            self._finish_fade()
+            return
+        self._fade_in_gain = 0.0
+        self._fade_started_at = monotonic()
+        self._apply_output_volume()
+        if self._fade_timer is None:
+            self._fade_timer = QTimer(self._bridge)
+            self._fade_timer.setInterval(30)
+            self._fade_timer.timeout.connect(self._step_fade_in)
+        self._fade_timer.start()
+
+    def _step_fade_in(self) -> None:
+        if self._fade_duration_ms <= 0:
+            self._finish_fade()
+            return
+        progress = min(
+            1.0,
+            max(0.0, (monotonic() - self._fade_started_at) * 1000.0 / self._fade_duration_ms),
+        )
+        self._fade_in_gain = math.sin(progress * (math.pi / 2.0))
+        self._apply_output_volume()
+        if progress >= 1.0:
+            self._finish_fade()
+
+    def _finish_fade(self) -> None:
+        if self._fade_timer is not None and self._fade_timer.isActive():
+            self._fade_timer.stop()
+        self._fade_in_gain = 1.0
+        self._fade_duration_ms = 0
+        self._apply_output_volume()
+
+    def play_media(self, source: str, *, crossfade: bool = False) -> None:
         self._pending_seek_ms = 0
         self._last_time_ms = 0
         self._buffering = True
+        was_playing = self.is_playing()
         # После EndReached без stop() новый media не играет.
         try:
             self._player.stop()
@@ -175,7 +250,15 @@ class VlcMediaEngine:
                 media.release()
             except Exception:
                 logger.debug("VLC media.release failed", exc_info=True)
-        self._apply_output_volume()
+        if self._vlc_eq is not None:
+            try:
+                self._player.set_equalizer(self._vlc_eq)
+            except Exception:
+                pass
+        if crossfade and was_playing and self._crossfade_ms > 0:
+            self._start_fade_in()
+        else:
+            self._finish_fade()
         if self._player.play() == -1:
             self._bridge.errored.emit(f"VLC не смог открыть: {source}")
 
@@ -270,7 +353,9 @@ class VlcMediaEngine:
         self._apply_output_volume()
 
     def _apply_output_volume(self) -> None:
-        self._player.audio_set_volume(output_percent(self._volume, self._duck_gain))
+        self._player.audio_set_volume(
+            output_percent(self._volume, self._duck_gain * self._fade_in_gain)
+        )
 
     def on_playing(self, callback: Callable[[], None]) -> None:
         self._playing_cbs.append(callback)

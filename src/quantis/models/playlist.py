@@ -395,3 +395,55 @@ class UserPlaylist(Playlist):
             Tuple[Track, ...]: список треков
         """
         return tuple(self.tracks.values)
+
+
+class ArtistPlaylist(Playlist):
+    """Страница артиста: популярные треки, метаданные и похожие исполнители."""
+
+    def __init__(
+        self,
+        name: str,
+        tracks: Iterable[Track],
+        cover_path: str | None = None,
+        *,
+        artist_id: str = "",
+        source: str = "",
+        subtitle: str = "",
+        description: str = "",
+        cover_url: str = "",
+        similar_artists: Iterable[object] = (),
+    ) -> None:
+        super().__init__(name, tracks, cover_path)
+        self.artist_id = artist_id
+        self.source = source
+        self.subtitle = subtitle
+        self.description = description
+        self.cover_url = cover_url
+        self.similar_artists = tuple(similar_artists)
+
+    def get_tracks(self) -> Tuple[Track, ...]:
+        return tuple(self.tracks.values)
+
+
+class RemotePlaylist(Playlist):
+    """Плейлист или альбом из внешнего сервиса (Яндекс, YouTube, SoundCloud)."""
+
+    def __init__(
+        self,
+        name: str,
+        tracks: Iterable[Track],
+        cover_path: str | None = None,
+        *,
+        playlist_id: str = "",
+        source: str = "",
+        author: str = "",
+        cover_url: str = "",
+    ) -> None:
+        super().__init__(name, tracks, cover_path)
+        self.playlist_id = playlist_id
+        self.source = source
+        self.author = author
+        self.cover_url = cover_url
+
+    def get_tracks(self) -> Tuple[Track, ...]:
+        return tuple(self.tracks.values)

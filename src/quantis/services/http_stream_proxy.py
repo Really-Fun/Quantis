@@ -17,6 +17,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, web
@@ -96,9 +97,11 @@ class LocalHttpStreamProxy:
         *,
         shutdown_timeout: float = 60.0,
         listen_cache: bool = True,
+        on_track_cached: Callable[[Track, Path, str], None] | None = None,
     ) -> None:
         self._url_fetcher = url_fetcher
         self._shutdown_timeout = shutdown_timeout
+        self._on_track_cached = on_track_cached
         self._runner: web.AppRunner | None = None
         self._port = 0
         self._client: ClientSession | None = None
@@ -111,6 +114,8 @@ class LocalHttpStreamProxy:
         # по таймеру её не обновляем, только после 403/410.
         self._refreshers: dict[str, UrlRefresher] = {}
         self._video_mounts = 0
+        self._eq_mounts = 0
+        self._eq_specs: dict[str, tuple[str, str, int]] = {}
         self._listen_cache = listen_cache
         self._downloads: dict[str, TrackDownload] = {}
         self._start_lock = asyncio.Lock()
@@ -180,8 +185,18 @@ class LocalHttpStreamProxy:
             def chunk_for(url: str) -> int | None:
                 return _GOOGLEVIDEO_CHUNK_BYTES if _chunked_upstream(url) else None
 
+            cb = self._on_track_cached
+
+            def on_complete(part_path: Path, content_type: str) -> None:
+                if cb is not None:
+                    cb(track, part_path, content_type)
+
             download = TrackDownload(
-                key, url_source, self._ensure_client, chunk_for=chunk_for
+                key,
+                url_source,
+                self._ensure_client,
+                chunk_for=chunk_for,
+                on_complete=on_complete if cb is not None else None,
             )
             self._downloads[key] = download
             download.start()
@@ -204,6 +219,24 @@ class LocalHttpStreamProxy:
         self._urls[key] = (url, time.monotonic())
         return f"http://127.0.0.1:{self._port}/{key}"
 
+    async def mount_eq(
+        self,
+        track: Track,
+        upstream_source: str,
+        eq_filter: str,
+        *,
+        start_ms: int = 0,
+    ) -> str:
+        """Маршрут с FFmpeg-эквалайзером в реальном времени для Qt Multimedia."""
+        await self.ensure_started()
+        self._eq_mounts += 1
+        stale = list(self._eq_specs)[:-4]
+        for old_key in stale:
+            self._eq_specs.pop(old_key, None)
+        key = f"eq/{self._eq_mounts}/{_route_key(track)}"
+        self._eq_specs[key] = (upstream_source, eq_filter, max(0, int(start_ms)))
+        return f"http://127.0.0.1:{self._port}/{key}"
+
     def invalidate_track(self, track: Track) -> None:
         self._urls.pop(_route_key(track), None)
 
@@ -224,6 +257,7 @@ class LocalHttpStreamProxy:
         self._tracks.clear()
         self._urls.clear()
         self._refreshers.clear()
+        self._eq_specs.clear()
 
     async def _ensure_client(self, url: str = "") -> ClientSession:
         """Сессия для ``url``: YouTube при заданном прокси идёт через него."""
@@ -264,6 +298,8 @@ class LocalHttpStreamProxy:
 
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         key = request.match_info["key"]
+        if key.startswith("eq/"):
+            return await self._stream_eq(request, key)
         track = self._tracks.get(key)
         if track is None:
             raise web.HTTPNotFound()
@@ -286,6 +322,68 @@ class LocalHttpStreamProxy:
             return await self._head(key, track, url, start, end)
 
         return await self._stream(request, key, track, start, end)
+
+    async def _stream_eq(self, request: web.Request, key: str) -> web.StreamResponse:
+        spec = self._eq_specs.get(key)
+        if spec is None:
+            raise web.HTTPNotFound()
+        upstream_source, eq_filter, start_ms = spec
+        headers = {
+            "Content-Type": "audio/wav",
+            "Cache-Control": "no-store",
+        }
+        if request.method == "HEAD":
+            return web.Response(status=200, headers=headers)
+
+        cmd: list[str] = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+        if start_ms > 0:
+            cmd.extend(["-ss", f"{start_ms / 1000.0:.3f}"])
+        cmd.extend(
+            [
+                "-i",
+                upstream_source,
+                "-vn",
+                "-af",
+                eq_filter,
+                "-ac",
+                "2",
+                "-ar",
+                "44100",
+                "-f",
+                "wav",
+                "pipe:1",
+            ]
+        )
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        response = web.StreamResponse(status=200, headers=headers)
+        await response.prepare(request)
+        try:
+            assert proc.stdout is not None
+            while True:
+                if request.transport is None or request.transport.is_closing():
+                    break
+                chunk = await proc.stdout.read(16 * 1024)
+                if not chunk:
+                    break
+                await response.write(chunk)
+            await response.write_eof()
+        except (ConnectionResetError, ClientConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            if proc.returncode is None:
+                try:
+                    proc.terminate()
+                    await asyncio.wait_for(proc.wait(), timeout=1.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+        return response
 
     async def _head(
         self,

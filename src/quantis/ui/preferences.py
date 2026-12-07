@@ -34,6 +34,10 @@ class UiPreferences(QObject):
     eco_changed = Signal()
     # Прокси для YouTube.
     network_changed = Signal()
+    # Звук: кроссфейд, эквалайзер.
+    audio_changed = Signal()
+    # Кэш прослушивания (вкл/выкл, лимит).
+    cache_changed = Signal()
     volume_changed = Signal(int)
 
     _instance: UiPreferences | None = None
@@ -57,6 +61,13 @@ class UiPreferences(QObject):
     _KEY_VOLUME = "playback/volume"
     _KEY_REPEAT_MODE = "playback/repeat_mode"
     _KEY_MUSIC_DIR = "storage/music_dir"
+    _KEY_AUDIO_CACHE_ENABLED = "storage/audio_cache_enabled"
+    _KEY_AUDIO_CACHE_LIMIT_MB = "storage/audio_cache_limit_mb"
+    _KEY_CROSSFADE_SEC = "playback/crossfade_sec"
+    _KEY_EQ_ENABLED = "playback/eq_enabled"
+    _KEY_EQ_PRESET = "playback/eq_preset"
+    _KEY_EQ_PREAMP = "playback/eq_preamp"
+    _KEY_EQ_BANDS = "playback/eq_bands"
     _KEY_YOUTUBE_PROXY = "network/youtube_proxy"
     _KEY_WINDOW_GEOMETRY = "ui/window_geometry"
     _KEY_UPDATE_LAST_CHECK = "updates/last_check_at"
@@ -498,3 +509,118 @@ class UiPreferences(QObject):
 
     def set_update_dismissed_tag(self, tag: str) -> None:
         self._settings.setValue(self._KEY_UPDATE_DISMISSED_TAG, tag.strip())
+
+    @property
+    def audio_cache_enabled(self) -> bool:
+        return self._read_bool(
+            self._settings.value(self._KEY_AUDIO_CACHE_ENABLED, True),
+            True,
+        )
+
+    def set_audio_cache_enabled(self, value: bool) -> None:
+        if self.audio_cache_enabled == value:
+            return
+        self._settings.setValue(self._KEY_AUDIO_CACHE_ENABLED, value)
+        self._emit(self.cache_changed)
+
+    @property
+    def audio_cache_limit_mb(self) -> int:
+        raw = self._read_int(
+            self._settings.value(self._KEY_AUDIO_CACHE_LIMIT_MB, 500), 500
+        )
+        return max(0, min(51_200, raw))
+
+    def set_audio_cache_limit_mb(self, value: int) -> None:
+        clamped = max(0, min(51_200, int(value)))
+        if self.audio_cache_limit_mb == clamped:
+            return
+        self._settings.setValue(self._KEY_AUDIO_CACHE_LIMIT_MB, clamped)
+        self._emit(self.cache_changed)
+
+    @property
+    def crossfade_sec(self) -> int:
+        raw = self._read_int(self._settings.value(self._KEY_CROSSFADE_SEC, 0), 0)
+        return max(0, min(12, raw))
+
+    def set_crossfade_sec(self, seconds: int) -> None:
+        clamped = max(0, min(12, int(seconds)))
+        if self.crossfade_sec == clamped:
+            return
+        self._settings.setValue(self._KEY_CROSSFADE_SEC, clamped)
+        self._emit(self.audio_changed)
+
+    @property
+    def equalizer_enabled(self) -> bool:
+        return self._read_bool(
+            self._settings.value(self._KEY_EQ_ENABLED, False),
+            False,
+        )
+
+    def set_equalizer_enabled(self, value: bool) -> None:
+        if self.equalizer_enabled == value:
+            return
+        self._settings.setValue(self._KEY_EQ_ENABLED, value)
+        self._emit(self.audio_changed)
+
+    @property
+    def equalizer_preset(self) -> str:
+        raw = self._settings.value(self._KEY_EQ_PRESET, "flat")
+        return str(raw).strip() if raw else "flat"
+
+    def set_equalizer_preset(self, preset_id: str) -> None:
+        normalized = preset_id.strip() or "flat"
+        if self.equalizer_preset == normalized:
+            return
+        self._settings.setValue(self._KEY_EQ_PRESET, normalized)
+        self._emit(self.audio_changed)
+
+    @property
+    def equalizer_preamp(self) -> float:
+        raw = self._read_float(self._settings.value(self._KEY_EQ_PREAMP, 0.0), 0.0)
+        return max(-12.0, min(12.0, round(raw, 1)))
+
+    def set_equalizer_preamp(self, value: float) -> None:
+        clamped = max(-12.0, min(12.0, round(float(value), 1)))
+        if self.equalizer_preamp == clamped:
+            return
+        self._settings.setValue(self._KEY_EQ_PREAMP, clamped)
+        self._emit(self.audio_changed)
+
+    @property
+    def equalizer_bands(self) -> tuple[float, ...]:
+        raw = self._settings.value(self._KEY_EQ_BANDS, "")
+        text = str(raw or "").strip()
+        if not text:
+            return (0.0,) * 10
+        parts = text.split(",")
+        if len(parts) != 10:
+            return (0.0,) * 10
+        values: list[float] = []
+        for part in parts:
+            try:
+                val = float(part)
+            except ValueError:
+                val = 0.0
+            values.append(max(-12.0, min(12.0, round(val, 1))))
+        return tuple(values)
+
+    def set_equalizer_bands(
+        self,
+        bands: tuple[float, ...] | list[float],
+        *,
+        preset: str | None = None,
+    ) -> None:
+        padded = list(bands)[:10]
+        while len(padded) < 10:
+            padded.append(0.0)
+        normalized = tuple(max(-12.0, min(12.0, round(float(v), 1))) for v in padded)
+        encoded = ",".join(f"{v:.1f}" for v in normalized)
+        changed = normalized != self.equalizer_bands
+        self._settings.setValue(self._KEY_EQ_BANDS, encoded)
+        if preset is not None:
+            preset_norm = preset.strip() or "custom"
+            if preset_norm != self.equalizer_preset:
+                self._settings.setValue(self._KEY_EQ_PRESET, preset_norm)
+                changed = True
+        if changed:
+            self._emit(self.audio_changed)

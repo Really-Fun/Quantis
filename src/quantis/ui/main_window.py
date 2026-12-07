@@ -65,6 +65,7 @@ from quantis.ui.viewmodels.player_vm import PlayerViewModel
 from quantis.ui.viewmodels.playlist_vm import PlaylistViewModel
 from quantis.ui.viewmodels.search_vm import SearchViewModel
 from quantis.ui.viewmodels.stats_vm import StatsViewModel
+from quantis.ui.views.artist_page import ArtistPage
 from quantis.ui.views.home_page import HomePage
 from quantis.ui.views.member_page import MemberPage
 from quantis.ui.views.player_bar import PlayerBar
@@ -117,7 +118,8 @@ class QuantisMainWindow(QMainWindow):
     PAGE_SETTINGS = 6
     PAGE_PLAYLIST = 7
     PAGE_WAVE = 8
-    _CORE_STACK_COUNT = 9
+    PAGE_ARTIST = 9
+    _CORE_STACK_COUNT = 10
 
     _PAGE_META = {
         PAGE_HOME: ("Главная", ""),
@@ -254,6 +256,9 @@ class QuantisMainWindow(QMainWindow):
         self._settings_page: SettingsPage | None = None
         self._playlist_page: PlaylistPage | None = None
         self._wave_page: WavePage | None = None
+        self._artist_page: ArtistPage | None = None
+        self._artist_vm = PlaylistViewModel(bundle.playback, bridge=self._bridge)
+        self._entity_open_seq = 0
 
         self._stack.addWidget(self._home_page)  # 0
         self._stack.addWidget(QWidget())  # 1 SEARCH
@@ -264,6 +269,7 @@ class QuantisMainWindow(QMainWindow):
         self._stack.addWidget(QWidget())  # 6 SETTINGS
         self._stack.addWidget(QWidget())  # 7 PLAYLIST
         self._stack.addWidget(QWidget())  # 8 WAVE
+        self._stack.addWidget(QWidget())  # 9 ARTIST
 
         self._home_page.playlist_open_requested.connect(self._open_playlist_page)
         self._home_page.search_requested.connect(
@@ -341,6 +347,7 @@ class QuantisMainWindow(QMainWindow):
         )
         self._player_bar.hide_ui_requested.connect(self._toggle_chrome_hidden)
         self._player_bar.mini_player_requested.connect(self._open_mini_player)
+        self._player_bar.equalizer_requested.connect(self._open_equalizer_dialog)
         self._mini_player: MiniPlayer | None = None
         self._mini_from_maximized = False
         columns.addWidget(self._player_bar)
@@ -405,6 +412,8 @@ class QuantisMainWindow(QMainWindow):
         self._playlist_vm.tracks_mutated.connect(self._on_playlist_tracks_mutated)
         self._ui_prefs.theme_changed.connect(self._on_theme_changed)
         self._ui_prefs.wallpaper_changed.connect(self._on_wallpaper_changed)
+        self._ui_prefs.audio_changed.connect(self._on_audio_prefs_changed)
+        self._equalizer_dialog = None
         self._wallpaper_source = self._backdrop_source()
         self._apply_backdrop_look()
         self._apply_file_loop()
@@ -703,7 +712,7 @@ class QuantisMainWindow(QMainWindow):
     def _on_page_changed(self, page_id: int) -> None:
         if page_id < 0 or page_id >= self._stack.count():
             return
-        if page_id == self.PAGE_PLAYLIST:
+        if page_id in (self.PAGE_PLAYLIST, self.PAGE_ARTIST):
             return
         if page_id == self._current_page:
             return
@@ -722,6 +731,10 @@ class QuantisMainWindow(QMainWindow):
             self._search_page = SearchPage(
                 self._search_vm,
                 self._bridge,
+            )
+            self._search_page.artist_clicked.connect(self._open_artist_from_search)
+            self._search_page.playlist_clicked.connect(
+                self._open_remote_playlist_from_search
             )
             self._replace_stack_page(self.PAGE_SEARCH, self._search_page)
         return self._search_page
@@ -892,6 +905,20 @@ class QuantisMainWindow(QMainWindow):
             art.bind_backdrop(self._shell.compositor)
         return self._playlist_page
 
+    def _ensure_artist_page(self) -> ArtistPage:
+        """Ленивая инициализация страницы артиста (index 9, вне nav)."""
+        if self._artist_page is None:
+            self._artist_page = ArtistPage(self._artist_vm, self._bridge)
+            self._artist_page.back_requested.connect(self._close_artist_page)
+            self._artist_page.artist_selected.connect(self._open_artist_from_search)
+            self._replace_stack_page(self.PAGE_ARTIST, self._artist_page)
+            art = self._artist_page.art_layer
+            self._body_shell.add_background_layer(art)
+            art.lower()
+            art.hide()
+            art.bind_backdrop(self._shell.compositor)
+        return self._artist_page
+
     def _sync_plugin_pages(self) -> None:
         """Монтирует страницы плагинов в стек и пункты навбара."""
         host = self._extensions
@@ -975,7 +1002,7 @@ class QuantisMainWindow(QMainWindow):
     def _apply_page(self, page_id: int) -> None:
         if page_id < 0 or page_id >= self._stack.count():
             return
-        if page_id == self.PAGE_PLAYLIST:
+        if page_id in (self.PAGE_PLAYLIST, self.PAGE_ARTIST):
             return
         if page_id == self._current_page:
             return
@@ -1035,7 +1062,8 @@ class QuantisMainWindow(QMainWindow):
 
     def _open_playlist_page(self, playlist) -> None:
         page = self._ensure_playlist_page()
-        self._return_page_id = self._current_page
+        if self._current_page not in (self.PAGE_PLAYLIST, self.PAGE_ARTIST, -1):
+            self._return_page_id = self._current_page
         self._playlist_vm.set_playlist(playlist)
         self._stack.setCurrentIndex(self.PAGE_PLAYLIST)
         count = len(playlist)
@@ -1043,12 +1071,80 @@ class QuantisMainWindow(QMainWindow):
         _ = page
 
     def _close_playlist_page(self) -> None:
-        if self._return_page_id == self.PAGE_PLAYLIST:
+        if self._return_page_id in (self.PAGE_PLAYLIST, self.PAGE_ARTIST):
             self._return_page_id = self.PAGE_HOME
         page_id = self._return_page_id
         self._current_page = -1
         self._playlist_vm.clear()
         self._apply_page(page_id)
+
+    def _open_artist_page(self, artist_playlist) -> None:
+        page = self._ensure_artist_page()
+        if self._current_page not in (self.PAGE_PLAYLIST, self.PAGE_ARTIST, -1):
+            self._return_page_id = self._current_page
+        self._artist_vm.set_playlist(artist_playlist)
+        self._stack.setCurrentIndex(self.PAGE_ARTIST)
+        self._header.set_page(
+            artist_playlist.name,
+            f"Артист · {len(artist_playlist)} треков",
+        )
+        _ = page
+
+    def _close_artist_page(self) -> None:
+        if self._return_page_id in (self.PAGE_PLAYLIST, self.PAGE_ARTIST):
+            self._return_page_id = self.PAGE_HOME
+        page_id = self._return_page_id
+        self._current_page = -1
+        self._artist_vm.clear()
+        self._apply_page(page_id)
+
+    def _open_artist_from_search(self, artist) -> None:
+        self._entity_open_seq += 1
+        seq = self._entity_open_seq
+        self._show_notification("Артист", f"Загружаем «{artist.name}»…", "info")
+
+        async def load() -> None:
+            loaded = await self._search_vm.load_artist(artist)
+            if seq != self._entity_open_seq:
+                return
+
+            def finish() -> None:
+                if seq != self._entity_open_seq:
+                    return
+                if loaded is None or len(loaded) == 0:
+                    self._show_error(
+                        f"Не удалось загрузить треки артиста «{artist.name}»."
+                    )
+                    return
+                self._open_artist_page(loaded)
+
+            self._bridge.invoke_main(finish)
+
+        self._bridge.schedule(load())
+
+    def _open_remote_playlist_from_search(self, item) -> None:
+        self._entity_open_seq += 1
+        seq = self._entity_open_seq
+        self._show_notification("Плейлист", f"Загружаем «{item.title}»…", "info")
+
+        async def load() -> None:
+            loaded = await self._search_vm.load_remote_playlist(item)
+            if seq != self._entity_open_seq:
+                return
+
+            def finish() -> None:
+                if seq != self._entity_open_seq:
+                    return
+                if loaded is None or len(loaded) == 0:
+                    self._show_error(
+                        f"Не удалось загрузить плейлист «{item.title}»."
+                    )
+                    return
+                self._open_playlist_page(loaded)
+
+            self._bridge.invoke_main(finish)
+
+        self._bridge.schedule(load())
 
     def _sync_playing_track(self, track) -> None:
         self._search_vm.model.set_playing_track(track)
@@ -1058,6 +1154,8 @@ class QuantisMainWindow(QMainWindow):
             self._library_page.set_playing_track(track)
         if self._stats_page is not None:
             self._stats_page.set_playing_track(track)
+        if self._artist_page is not None:
+            self._artist_page.set_playing_track(track)
         if self._playlist_page is not None:
             self._playlist_page.set_playing_track(track)
         self._home_page.set_now_playing(track)
@@ -1254,6 +1352,19 @@ class QuantisMainWindow(QMainWindow):
 
     def _on_eco_pref_changed(self) -> None:
         self._eco.set_pref_enabled(self._ui_prefs.background_eco_enabled)
+
+    def _on_audio_prefs_changed(self) -> None:
+        self._bundle.playback.apply_audio_settings()
+
+    def _open_equalizer_dialog(self) -> None:
+        from quantis.ui.views.widgets.equalizer_dialog import EqualizerDialog
+
+        if self._equalizer_dialog is None:
+            self._equalizer_dialog = EqualizerDialog(self._ui_prefs, parent=self)
+        self._equalizer_dialog._sync_from_prefs()
+        self._equalizer_dialog.show()
+        self._equalizer_dialog.raise_()
+        self._equalizer_dialog.activateWindow()
 
     def _on_theme_changed(self) -> None:
         theme = self._ui_prefs.ui_theme

@@ -75,6 +75,7 @@ class TrackDownload:
         *,
         chunk_for: Callable[[str], int | None] = lambda _url: None,
         ahead_bytes: int | None = None,
+        on_complete: Callable[[Path, str], None] | None = None,
     ) -> None:
         folder = cache_dir()
         folder.mkdir(parents=True, exist_ok=True)
@@ -84,6 +85,7 @@ class TrackDownload:
         self._session_source = session_source
         self._chunk_for = chunk_for
         self._ahead = AHEAD_BYTES if ahead_bytes is None else ahead_bytes
+        self._on_complete = on_complete
         self.total: int | None = None
         self.content_type = "audio/mpeg"
         self.done = 0
@@ -240,8 +242,21 @@ class TrackDownload:
             self.failed = True
         finally:
             self.offline = False
-            if not self.failed and (self.total is None or self.done >= self.total):
+            if (
+                not self.failed
+                and not self._closed
+                and (self.total is None or self.done >= self.total)
+            ):
                 self.finished = True
+                if self._on_complete is not None and self.done > 0:
+                    try:
+                        if self._file is not None:
+                            self._file.flush()
+                        self._on_complete(self.path, self.content_type)
+                    except Exception:
+                        logger.debug(
+                            "Кэш трека: ошибка сохранения в LRU", exc_info=True
+                        )
             self._meta.set()  # никто не ждёт заголовков вечно
             self._notify()
 

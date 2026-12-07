@@ -15,7 +15,12 @@ from quantis.models import (
     UserPlaylist,
     WavePlaylist,
 )
-from quantis.models.playlist import Playlist, RecommendationPlaylist
+from quantis.models.playlist import (
+    ArtistPlaylist,
+    Playlist,
+    RecommendationPlaylist,
+    RemotePlaylist,
+)
 from quantis.ui.cover_prefetch import schedule_cover_prefetch
 from quantis.ui.models import TrackListModel
 from quantis.ui.viewmodels.base_viewmodel import BaseViewModel
@@ -361,5 +366,27 @@ class PlaylistViewModel(BaseViewModel):
                 seeds=playlist.seeds,
                 session_id=playlist.session_id,
                 batch_id=playlist.batch_id,
+            )
+        if isinstance(playlist, ArtistPlaylist):
+            return ArtistPlaylist(
+                playlist.name,
+                tracks,
+                playlist.cover_path,
+                artist_id=playlist.artist_id,
+                source=playlist.source,
+                subtitle=playlist.subtitle,
+                description=playlist.description,
+                cover_url=playlist.cover_url,
+                similar_artists=playlist.similar_artists,
+            )
+        if isinstance(playlist, RemotePlaylist):
+            return RemotePlaylist(
+                playlist.name,
+                tracks,
+                playlist.cover_path,
+                playlist_id=playlist.playlist_id,
+                source=playlist.source,
+                author=playlist.author,
+                cover_url=playlist.cover_url,
             )
         return RecommendationPlaylist(playlist.name, tracks, playlist.cover_path)

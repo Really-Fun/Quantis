@@ -67,9 +67,95 @@ class PlaybackController:
         self._seek_seq = 0
         self._seek_pending = False
         self._audio_live = False
+        self._raw_source: str | None = None
+        self._applied_eq_sig = ""
         self._repeat_mode = UiPreferences().repeat_mode
         self._next_track_provider: NextTrackProvider | None = None
         self._upcoming_listeners: list[UpcomingListener] = []
+        self._sync_engine_audio_prefs()
+
+    def _sync_engine_audio_prefs(self) -> None:
+        from quantis.player.equalizer import EqualizerState
+
+        prefs = UiPreferences()
+        set_cf = getattr(self.player, "set_crossfade_ms", None)
+        if callable(set_cf):
+            set_cf(prefs.crossfade_sec * 1000)
+        state = EqualizerState.from_preferences()
+        self._applied_eq_sig = state.signature()
+        supports_native = getattr(self.player, "supports_native_equalizer", None)
+        if callable(supports_native) and supports_native():
+            set_eq = getattr(self.player, "set_equalizer", None)
+            if callable(set_eq):
+                set_eq(state)
+
+    def apply_audio_settings(self) -> None:
+        """Применяет изменения кроссфейда и эквалайзера на лету."""
+        from quantis.player.equalizer import EqualizerState
+
+        prefs = UiPreferences()
+        set_cf = getattr(self.player, "set_crossfade_ms", None)
+        if callable(set_cf):
+            set_cf(prefs.crossfade_sec * 1000)
+
+        state = EqualizerState.from_preferences()
+        sig = state.signature()
+        supports_native = getattr(self.player, "supports_native_equalizer", None)
+        if callable(supports_native) and supports_native():
+            self._applied_eq_sig = sig
+            set_eq = getattr(self.player, "set_equalizer", None)
+            if callable(set_eq):
+                set_eq(state)
+            return
+
+        if sig == self._applied_eq_sig:
+            return
+        self._applied_eq_sig = sig
+        track = self._current_track
+        raw = self._raw_source
+        if (
+            track is None
+            or not raw
+            or self._bridge is None
+            or not self.player.current_source
+        ):
+            return
+        pos_ms = max(0, int(self.player.time))
+        was_paused = bool(self.player.on_pause)
+        self._bridge.schedule(
+            self._reapply_qt_equalizer(track, raw, pos_ms, was_paused)
+        )
+
+    async def _reapply_qt_equalizer(
+        self, track: Track, raw_source: str, position_ms: int, was_paused: bool
+    ) -> None:
+        wrapper = getattr(self.music.streamer, "wrap_with_equalizer", None)
+        if not callable(wrapper):
+            return
+        new_source = await wrapper(track, raw_source, start_ms=position_ms)
+        if self._current_track is not track:
+            return
+        is_eq = bool(
+            getattr(self.music.streamer, "is_eq_source", lambda _s: False)(new_source)
+        )
+
+        def switch() -> None:
+            if self._current_track is not track:
+                return
+            self._audio_live = True
+            if is_eq:
+                self.player.play(new_source, stream_offset_ms=position_ms)
+            elif position_ms > 0:
+                self.player.play(new_source, start_ms=position_ms)
+            else:
+                self.player.play(new_source)
+            if was_paused:
+                self.player.pause()
+
+        if self._bridge is not None:
+            self._bridge.invoke_main(switch)
+        else:
+            switch()
 
     def add_upcoming_listener(self, listener: UpcomingListener) -> None:
         """Узнать следующий трек заранее (видео-фон готовит свой клип)."""
@@ -283,10 +369,45 @@ class PlaybackController:
         self._seek_seq += 1
         seq = self._seek_seq
         self._seek_pending = True
+        is_eq = getattr(self.music.streamer, "is_eq_source", None)
+        if (
+            track is not None
+            and self._raw_source
+            and self._bridge is not None
+            and callable(is_eq)
+            and is_eq(self.player.current_source)
+        ):
+            self._bridge.schedule(self._seek_eq_stream(track, position, seq))
+            return
         if track is None or self._bridge is None:
             self._apply_seek(position, seq=seq, track=track)
             return
         self._bridge.schedule(self._seek_buffered(track, position, seq))
+
+    async def _seek_eq_stream(
+        self, track: Track, position_ms: int, seq: int
+    ) -> None:
+        raw = self._raw_source
+        wrapper = getattr(self.music.streamer, "wrap_with_equalizer", None)
+        if not raw or not callable(wrapper):
+            self._seek_pending = False
+            return
+        eq_url = await wrapper(track, raw, start_ms=position_ms)
+        if seq != self._seek_seq or self._current_track is not track:
+            return
+
+        def apply() -> None:
+            if seq != self._seek_seq or self._current_track is not track:
+                return
+            self._seek_pending = False
+            self.player.play(eq_url, stream_offset_ms=position_ms)
+            if self._event_bus is not None:
+                self._event_bus.playback_seeked.emit(position_ms)
+
+        if self._bridge is not None:
+            self._bridge.invoke_main(apply)
+        else:
+            apply()
 
     async def _seek_buffered(self, track: Track, position_ms: int, seq: int) -> None:
         ready = await self._prepare_seek(track, position_ms, self.player.current_source)
@@ -426,14 +547,27 @@ class PlaybackController:
             notify()
 
     async def _resolve_source(self, track: Track) -> str | None:
+        raw: str | None = None
         if track.downloaded:
-            local = self._local_path_if_ready(track)
-            if local:
-                return local
+            raw = self._local_path_if_ready(track)
+        if not raw:
+            raw = await self.music.streamer.open_playback(track)
+        self._raw_source = raw
+        if not raw:
+            return None
+        wrapper = getattr(self.music.streamer, "wrap_with_equalizer", None)
+        if callable(wrapper):
+            try:
+                wrapped = wrapper(track, raw, start_ms=0)
+                if inspect.isawaitable(wrapped):
+                    wrapped = await wrapped
+                if isinstance(wrapped, str) and wrapped:
+                    return wrapped
+            except Exception:
+                logger.debug("wrap_with_equalizer не удался", exc_info=True)
+        return raw
 
-        return await self.music.streamer.open_playback(track)
-
-    def _begin_track(self, track: Track) -> None:
+    def _begin_track(self, track: Track, *, keep_audio_for_crossfade: bool = False) -> None:
         """Сразу объявляет трек: UI и видео-фон стартуют параллельно с буфером."""
         self._seek_seq += 1
         self._seek_pending = False
@@ -444,11 +578,12 @@ class PlaybackController:
 
         def announce() -> None:
             # Иначе прошлый трек продолжает играть, а ползунок тикает его время,
-            # пока yt-dlp резолвит YouTube.
-            # quiet: это смена трека, а не пауза — кнопка и плагины её не видят.
-            stop = getattr(self.player, "stop", None)
-            if callable(stop):
-                stop(quiet=True)
+            # пока yt-dlp резолвит YouTube. При кроссфейде старый звук дотягиваем
+            # до старта нового трека.
+            if not keep_audio_for_crossfade:
+                stop = getattr(self.player, "stop", None)
+                if callable(stop):
+                    stop(quiet=True)
             self.player.current_track = track
             if self._event_bus is not None:
                 self._event_bus.track_changed.emit(track)
@@ -462,9 +597,14 @@ class PlaybackController:
         if not track:
             return
 
+        use_crossfade = (
+            UiPreferences().crossfade_sec > 0
+            and bool(self.player.current_source)
+            and bool(self.player.is_playing())
+        )
         self._play_seq += 1
         seq = self._play_seq
-        self._begin_track(track)
+        self._begin_track(track, keep_audio_for_crossfade=use_crossfade)
 
         source = await self._resolve_source(track)
         if seq != self._play_seq:
@@ -486,7 +626,13 @@ class PlaybackController:
             self._stall_recoveries = 0
             self.player.current_track = track
             self._audio_live = True
-            self.player.play(source)
+            if use_crossfade:
+                try:
+                    self.player.play(source, crossfade=True)
+                except TypeError:
+                    self.player.play(source)
+            else:
+                self.player.play(source)
 
         if self._bridge is not None:
             self._bridge.invoke_main(start_playback)

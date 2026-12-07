@@ -106,7 +106,10 @@ class AsyncStreamer(AsyncStreamerInterface):
         self._youtube = AsyncYoutubeStreamer(self._executor)
         self._soundcloud = AsyncSoundCloudStreamer(self._executor)
         self._stream_buffer = ProgressiveStreamBuffer(self._fetch_fresh_stream_url)
-        self._http_proxy = LocalHttpStreamProxy(self._fetch_fresh_stream_url)
+        self._http_proxy = LocalHttpStreamProxy(
+            self._fetch_fresh_stream_url,
+            on_track_cached=self._save_to_disk_cache,
+        )
         self._buffer_loop: Any = None
         self._cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
         # Трек Яндекса/SoundCloud → id клипа на YouTube (поиск — ~1 с).
@@ -116,6 +119,17 @@ class AsyncStreamer(AsyncStreamerInterface):
     def _on_proxy_changed(self) -> None:
         """Ссылки YouTube привязаны к IP — после смены прокси берём новые."""
         self._cache.clear()
+
+    @staticmethod
+    def _save_to_disk_cache(track: Track, part_path, content_type: str) -> None:
+        from quantis.services.disk_audio_cache import DiskAudioCache
+
+        DiskAudioCache.instance().put_file(
+            str(track.source),
+            str(track.track_id),
+            part_path,
+            content_type=content_type,
+        )
 
     def failure_hint(self, track: Track, *, stalled: bool = False) -> str | None:
         """Понятная причина, почему трек YouTube не играет, если дело в сети.
@@ -176,7 +190,12 @@ class AsyncStreamer(AsyncStreamerInterface):
         raise ValueError(f"Неизвестный источник платформы у трека: {track.source!r}")
 
     async def open_playback(self, track: Track) -> str | None:
-        """Qt играет HTTP-потоки через localhost-прокси."""
+        """Qt играет HTTP-потоки через localhost-прокси; сначала проверяем LRU-кэш."""
+        from quantis.services.disk_audio_cache import DiskAudioCache
+
+        disk_hit = DiskAudioCache.instance().get(str(track.source), str(track.track_id))
+        if disk_hit is not None:
+            return str(disk_hit)
         # Трек уже в кэше прокси (восстановление после обрыва): новая ссылка
         # не нужна — без сети её и не получить, а играть можно из файла.
         cached = self._http_proxy.cached_url(track)
@@ -206,6 +225,26 @@ class AsyncStreamer(AsyncStreamerInterface):
             self._buffer_loop = get_running_loop()
             return await self._http_proxy.mount(track, url)
         return url
+
+    async def wrap_with_equalizer(
+        self, track: Track, source: str, *, start_ms: int = 0
+    ) -> str:
+        """На Qt Multimedia прогоняет источник через FFmpeg-эквалайзер, если он включён."""
+        if resolve_media_backend() == "vlc":
+            return source
+        from quantis.player.equalizer import EqualizerState, ffmpeg_available
+
+        state = EqualizerState.from_preferences()
+        if not state.is_active or not ffmpeg_available():
+            return source
+        self._buffer_loop = get_running_loop()
+        return await self._http_proxy.mount_eq(
+            track, source, state.ffmpeg_filter(), start_ms=start_ms
+        )
+
+    @staticmethod
+    def is_eq_source(source: str | None) -> bool:
+        return "/eq/" in str(source or "")
 
     async def open_preview(self, track: Track) -> str | None:
         """Адрес для фрагмента трека в отдельном плеере (всегда Qt).

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
+from time import monotonic
 from typing import Callable
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QPlaybackOptions
 
 try:
@@ -40,14 +42,44 @@ class QtMediaEngine:
         self._pending_seek_ms = 0
         self._volume = int(round(self._audio.volume() * 100))
         self._duck_gain = 1.0
-        self._player.mediaStatusChanged.connect(self._on_media_status)
-        self._player.playbackStateChanged.connect(self._on_playback_state)
-        self._player.errorOccurred.connect(self._on_error)
-        self._player.durationChanged.connect(self._on_duration_changed)
+        self._video_sink = None
+        self._crossfade_ms = 0
+        self._fade_player: QMediaPlayer | None = None
+        self._fade_audio: QAudioOutput | None = None
+        self._fade_timer: QTimer | None = None
+        self._fade_in_gain = 1.0
+        self._fade_out_gain = 0.0
+        self._fade_started_at = 0.0
+        self._fade_duration_ms = 0
+        self._connect_player(self._player)
+
+    def _connect_player(self, player: QMediaPlayer) -> None:
+        player.mediaStatusChanged.connect(self._on_media_status)
+        player.playbackStateChanged.connect(self._on_playback_state)
+        player.errorOccurred.connect(self._on_error)
+        player.durationChanged.connect(self._on_duration_changed)
+
+    def _disconnect_player(self, player: QMediaPlayer) -> None:
+        for sig, slot in (
+            (player.mediaStatusChanged, self._on_media_status),
+            (player.playbackStateChanged, self._on_playback_state),
+            (player.errorOccurred, self._on_error),
+            (player.durationChanged, self._on_duration_changed),
+        ):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
 
     def set_video_sink(self, sink) -> None:
         """Обои читают кадры того же QMediaPlayer — без второго HTTP."""
+        self._video_sink = sink
         self._player.setVideoSink(sink)
+
+    def set_crossfade_ms(self, ms: int) -> None:
+        self._crossfade_ms = max(0, min(12_000, int(ms)))
+        if self._crossfade_ms == 0:
+            self._cancel_crossfade()
 
     @property
     def media_player(self) -> QMediaPlayer:
@@ -78,12 +110,108 @@ class QtMediaEngine:
         except Exception:
             logger.debug("QPlaybackOptions недоступны", exc_info=True)
 
-    def play_media(self, source: str) -> None:
+    def play_media(self, source: str, *, crossfade: bool = False) -> None:
         self._pending_seek_ms = 0
-        self._player.setSource(self._to_url(source))
+        url = self._to_url(source)
+        if (
+            crossfade
+            and self._crossfade_ms > 0
+            and self.is_playing()
+            and self._player.source().isValid()
+        ):
+            self._start_crossfade(url)
+            return
+        self._cancel_crossfade()
+        self._player.setSource(url)
         self._player.play()
 
+    def _start_crossfade(self, next_url: QUrl) -> None:
+        """Overlap-кроссфейд: старый поток затухает в _fade_player, новый стартует в _player."""
+        self._cancel_crossfade()
+        old_player, old_audio = self._player, self._audio
+        self._disconnect_player(old_player)
+        if self._video_sink is not None:
+            try:
+                old_player.setVideoSink(None)
+            except Exception:
+                pass
+        if self._buffer_output is not None:
+            try:
+                old_player.setAudioBufferOutput(None)
+            except Exception:
+                pass
+
+        new_player = QMediaPlayer()
+        new_audio = QAudioOutput()
+        new_player.setAudioOutput(new_audio)
+        self._apply_playback_options_to(new_player)
+        if self._video_sink is not None:
+            new_player.setVideoSink(self._video_sink)
+        if self._buffer_output is not None:
+            try:
+                new_player.setAudioBufferOutput(self._buffer_output)
+            except Exception:
+                pass
+        self._connect_player(new_player)
+
+        self._fade_player = old_player
+        self._fade_audio = old_audio
+        self._player = new_player
+        self._audio = new_audio
+        self._fade_in_gain = 0.0
+        self._fade_out_gain = 1.0
+        self._fade_duration_ms = self._crossfade_ms
+        self._fade_started_at = monotonic()
+        self._apply_output_volume()
+
+        new_player.setSource(next_url)
+        new_player.play()
+
+        if self._fade_timer is None:
+            self._fade_timer = QTimer()
+            self._fade_timer.setInterval(30)
+            self._fade_timer.timeout.connect(self._step_crossfade)
+        self._fade_timer.start()
+
+    def _step_crossfade(self) -> None:
+        if self._fade_duration_ms <= 0:
+            self._cancel_crossfade()
+            return
+        elapsed_ms = (monotonic() - self._fade_started_at) * 1000.0
+        progress = min(1.0, max(0.0, elapsed_ms / self._fade_duration_ms))
+        # Equal-power кривая (sin/cos): без провала громкости посередине перехода.
+        angle = progress * (math.pi / 2.0)
+        self._fade_in_gain = math.sin(angle)
+        self._fade_out_gain = math.cos(angle)
+        self._apply_output_volume()
+        if progress >= 1.0:
+            self._cancel_crossfade()
+
+    def _cancel_crossfade(self) -> None:
+        if self._fade_timer is not None and self._fade_timer.isActive():
+            self._fade_timer.stop()
+        if self._fade_player is not None:
+            try:
+                self._fade_player.stop()
+                self._fade_player.setSource(QUrl())
+                self._fade_player.setAudioOutput(None)
+                self._fade_player.deleteLater()
+            except Exception:
+                pass
+            self._fade_player = None
+        if self._fade_audio is not None:
+            try:
+                self._fade_audio.deleteLater()
+            except Exception:
+                pass
+            self._fade_audio = None
+        self._fade_in_gain = 1.0
+        self._fade_out_gain = 0.0
+        self._fade_duration_ms = 0
+        self._apply_output_volume()
+
     def pause_media(self) -> None:
+        self._cancel_crossfade()
         self._player.pause()
 
     def resume_media(self) -> None:
@@ -91,6 +219,7 @@ class QtMediaEngine:
         self._apply_pending_seek()
 
     def stop_media(self) -> None:
+        self._cancel_crossfade()
         self._pending_seek_ms = 0
         self._player.stop()
 
@@ -170,7 +299,13 @@ class QtMediaEngine:
         self._apply_output_volume()
 
     def _apply_output_volume(self) -> None:
-        self._audio.setVolume(output_gain(self._volume, self._duck_gain))
+        self._audio.setVolume(
+            output_gain(self._volume, self._duck_gain * self._fade_in_gain)
+        )
+        if self._fade_audio is not None:
+            self._fade_audio.setVolume(
+                output_gain(self._volume, self._duck_gain * self._fade_out_gain)
+            )
 
     def on_playing(self, callback: Callable[[], None]) -> None:
         self._playing_cbs.append(callback)

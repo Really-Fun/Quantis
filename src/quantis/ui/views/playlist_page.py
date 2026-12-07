@@ -17,7 +17,11 @@ from PySide6.QtWidgets import (
 )
 
 from quantis.core.async_bridge import AsyncBridge
-from quantis.models.playlist import RecommendationPlaylist, WavePlaylist
+from quantis.models.playlist import (
+    RecommendationPlaylist,
+    RemotePlaylist,
+    WavePlaylist,
+)
 from quantis.ui.async_ui import schedule
 from quantis.ui.playlist_actions import add_track_actions, show_add_to_playlist_menu
 from quantis.ui.viewmodels.playlist_vm import PlaylistViewModel
@@ -219,6 +223,14 @@ class PlaylistPage(QWidget):
             self._tag.setText("ПОТОК")
         elif isinstance(playlist, RecommendationPlaylist):
             self._tag.setText("ПОДБОРКА")
+        elif isinstance(playlist, RemotePlaylist):
+            src_map = {
+                "yandex": "ЯНДЕКС",
+                "youtube": "YOUTUBE",
+                "soundcloud": "SOUNDCLOUD",
+            }
+            src = src_map.get(playlist.source.lower(), "")
+            self._tag.setText(f"ПЛЕЙЛИСТ · {src}" if src else "ПЛЕЙЛИСТ")
         else:
             self._tag.setText("ПЛЕЙЛИСТ")
         self._count.setText(playlist_tracks_label(self._vm.track_count))

@@ -7,7 +7,14 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from quantis.controllers.playback_controller import PlaybackController
 from quantis.core.async_bridge import AsyncBridge
-from quantis.models import Track
+from quantis.models import (
+    ArtistPlaylist,
+    ArtistResult,
+    PlaylistResult,
+    RemotePlaylist,
+    SearchBundle,
+    Track,
+)
 from quantis.models.playlist import RecommendationPlaylist
 from quantis.services.async_finder import AsyncFinder
 from quantis.ui.models import TrackListModel
@@ -57,17 +64,39 @@ class SearchViewModel(BaseViewModel):
         self._search_generation = 0
         self._inflight_searches = 0
         self._all_tracks: list[Track] = []
+        self._all_artists: list[ArtistResult] = []
+        self._all_playlists: list[PlaylistResult] = []
         self._source_filter = "all"  # all | yandex | youtube | soundcloud
 
     @property
     def model(self) -> TrackListModel:
         return self._model
 
+    @property
+    def artists(self) -> list[ArtistResult]:
+        if self._source_filter == "all":
+            return list(self._all_artists)
+        return [
+            a for a in self._all_artists if str(a.source).lower() == self._source_filter
+        ]
+
+    @property
+    def playlists(self) -> list[PlaylistResult]:
+        if self._source_filter == "all":
+            return list(self._all_playlists)
+        return [
+            p
+            for p in self._all_playlists
+            if str(p.source).lower() == self._source_filter
+        ]
+
     def search(self, query: str) -> None:
         self._pending_query = query.strip()
         if not self._pending_query:
             self._debounce.stop()
             self._all_tracks = []
+            self._all_artists = []
+            self._all_playlists = []
             self._model.set_tracks([])
             self.results_changed.emit()
             return
@@ -79,6 +108,8 @@ class SearchViewModel(BaseViewModel):
         self._pending_query = ""
         self._search_generation += 1
         self._all_tracks = []
+        self._all_artists = []
+        self._all_playlists = []
         self._model.clear()
         self.set_loading(False)
         self.results_changed.emit()
@@ -160,6 +191,8 @@ class SearchViewModel(BaseViewModel):
                     message: str = status,
                 ) -> None:
                     self._all_tracks = items
+                    self._all_artists = []
+                    self._all_playlists = []
                     self._model.set_tracks(self._filtered_tracks())
                     self.results_changed.emit()
                     if message:
@@ -172,13 +205,30 @@ class SearchViewModel(BaseViewModel):
                 return
 
             tracks: list[Track] = []
+            artists: list[ArtistResult] = []
+            playlists: list[PlaylistResult] = []
             counts = {name: 0 for name in _SOURCE_LABELS}
             done_sources: set[str] = set()
             has_yandex = _has_yandex_token()
 
-            async for source, batch in self._finder.iter_track_batches(query):
+            iter_bundles = getattr(self._finder, "iter_search_batches", None)
+            if callable(iter_bundles):
+                stream = iter_bundles(query)
+                rich = True
+            else:
+                stream = self._finder.iter_track_batches(query)
+                rich = False
+
+            async for source, payload in stream:
                 if generation != self._search_generation:
                     return
+
+                if rich and isinstance(payload, SearchBundle):
+                    batch = payload.tracks
+                    artists.extend(payload.artists)
+                    playlists.extend(payload.playlists)
+                else:
+                    batch = list(payload)
 
                 tracks.extend(batch)
                 if source in counts:
@@ -186,6 +236,8 @@ class SearchViewModel(BaseViewModel):
                 done_sources.add(source)
 
                 snapshot = list(tracks)
+                artists_snapshot = list(artists)
+                playlists_snapshot = list(playlists)
                 pending = [
                     _SOURCE_LABELS[name]
                     for name in AsyncFinder.SEARCH_SOURCES
@@ -200,20 +252,30 @@ class SearchViewModel(BaseViewModel):
                             f"{label}: {counts.get(source, 0)} — "
                             f"ищем {' и '.join(pending)}…"
                         )
-                elif snapshot:
+                elif snapshot or artists_snapshot or playlists_snapshot:
                     parts = ", ".join(
                         f"{label}: {counts[name]}"
                         for name, label in _SOURCE_LABELS.items()
                     )
-                    status = f"Найдено: {len(snapshot)} ({parts})"
+                    extra = []
+                    if artists_snapshot:
+                        extra.append(f"авторов: {len(artists_snapshot)}")
+                    if playlists_snapshot:
+                        extra.append(f"плейлистов: {len(playlists_snapshot)}")
+                    suffix = f" · {', '.join(extra)}" if extra else ""
+                    status = f"Найдено: {len(snapshot)} ({parts}){suffix}"
                 else:
                     status = ""
 
                 def apply(
                     items: list[Track] = snapshot,
+                    art_items: list[ArtistResult] = artists_snapshot,
+                    pl_items: list[PlaylistResult] = playlists_snapshot,
                     message: str = status,
                 ) -> None:
                     self._all_tracks = items
+                    self._all_artists = art_items
+                    self._all_playlists = pl_items
                     self._model.set_tracks(self._filtered_tracks())
                     self.results_changed.emit()
                     if message:
@@ -223,9 +285,14 @@ class SearchViewModel(BaseViewModel):
 
             if generation != self._search_generation:
                 return
-            logger.info("Найдено треков: %d", len(tracks))
+            logger.info(
+                "Найдено треков: %d, авторов: %d, плейлистов: %d",
+                len(tracks),
+                len(artists),
+                len(playlists),
+            )
 
-            if not tracks:
+            if not tracks and not artists and not playlists:
 
                 def show_empty() -> None:
                     hint = "Ничего не найдено. Попробуйте другой запрос."
@@ -271,6 +338,14 @@ class SearchViewModel(BaseViewModel):
         playlist.set_current_track(index)
         self._playback.playlist_manager.set_playlist(playlist)
         await self._playback.play_track(track)
+
+    async def load_artist(self, artist: ArtistResult) -> ArtistPlaylist | None:
+        return await self._finder.load_artist(artist)
+
+    async def load_remote_playlist(
+        self, item: PlaylistResult
+    ) -> RemotePlaylist | None:
+        return await self._finder.load_remote_playlist(item)
 
     async def play_track_at(self, index: int) -> None:
         track = self._model.get_track(index)

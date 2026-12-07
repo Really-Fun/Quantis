@@ -124,14 +124,22 @@ class Player:
         if callable(hook):
             hook(callback)
 
-    def play(self, source: str, *, start_ms: int = 0) -> None:
+    def play(
+        self,
+        source: str,
+        *,
+        start_ms: int = 0,
+        crossfade: bool = False,
+        stream_offset_ms: int = 0,
+    ) -> None:
         self._stream_retry_used = False
+        self._stream_offset_ms = max(0, int(stream_offset_ms))
         previous = max(
             0,
             int(self._engine.get_position_ms()),
             int(self._last_known_ms),
         )
-        resume_at = max(0, int(start_ms))
+        resume_at = max(0, int(start_ms), self._stream_offset_ms)
         self._loading_source = True
         self._finish_emitted = False
         # Пока setSource не сбросил движок, он ещё отдаёт хвост прошлого трека.
@@ -149,10 +157,16 @@ class Player:
         self._paused_at_mono = 0.0
         self.current_source = source
         stale_duration = max(0, int(self._engine.get_duration_ms()))
-        self._engine.play_media(source)
+        if crossfade:
+            try:
+                self._engine.play_media(source, crossfade=True)  # type: ignore[call-arg]
+            except TypeError:
+                self._engine.play_media(source)
+        else:
+            self._engine.play_media(source)
         self._engine_duration_stale = False
         self._stale_duration_ms = stale_duration
-        if start_ms > 0:
+        if start_ms > 0 and self._stream_offset_ms == 0:
             self._request_seek(start_ms)
         for callback in self._source_changed_callbacks:
             callback(source)
@@ -386,11 +400,26 @@ class Player:
         if callable(setter):
             setter(gain)
 
+    def set_crossfade_ms(self, ms: int) -> None:
+        setter = getattr(self._engine, "set_crossfade_ms", None)
+        if callable(setter):
+            setter(ms)
+
+    def supports_native_equalizer(self) -> bool:
+        checker = getattr(self._engine, "supports_native_equalizer", None)
+        return bool(callable(checker) and checker())
+
+    def set_equalizer(self, state: object) -> None:
+        setter = getattr(self._engine, "set_equalizer", None)
+        if callable(setter):
+            setter(state)
+
     @property
     def time(self) -> int:
-        position = max(0, int(self._engine.get_position_ms()))
+        offset = getattr(self, "_stream_offset_ms", 0)
+        position = max(0, int(self._engine.get_position_ms())) + offset
         if self._loading_source:
-            if position <= 500:
+            if position <= 500 + offset:
                 # Движок уже на новом треке: дальше его позиция — новая, даже
                 # когда проходит мимо места, где стоял прошлый. Иначе после
                 # прошлого трека, сыгранного 2–3 с, новый «стоял» на 0 до ~4 с
@@ -399,12 +428,12 @@ class Player:
             stale = max(0, self._stale_position_ms)
             if stale > 1500 and abs(position - stale) <= 2000:
                 return max(0, self._last_known_ms)
-            if position > 500:
+            if position > 500 + offset:
                 self._last_known_ms = position
                 self._loading_source = False
                 self._stale_position_ms = 0
             return position
-        if position > 500:
+        if position > 500 + offset:
             self._last_known_ms = position
         return position
 

@@ -38,6 +38,7 @@ class PlayerViewModel(BaseViewModel):
         self._stall_last_pos = -1
         self._stall_last_move = 0.0
         self._end_ticks = 0
+        self._crossfade_triggered = False
         self._stall_grace_sec = 8.0
         self._stall_buffering_grace_sec = 18.0
         self._tick = QTimer(self)
@@ -96,6 +97,7 @@ class PlayerViewModel(BaseViewModel):
         self._stall_last_pos = position_ms
         self._stall_last_move = time.monotonic()
         self._end_ticks = 0
+        self._crossfade_triggered = False
         self._playback.seek(position_ms)
         self.position_changed.emit(position_ms)
 
@@ -133,6 +135,19 @@ class PlayerViewModel(BaseViewModel):
     def _check_natural_end(self, position: int, duration: int) -> None:
         if duration < 2000 or self._player.on_pause:
             self._end_ticks = 0
+            return
+        crossfade_ms = UiPreferences().crossfade_sec * 1000
+        if (
+            crossfade_ms > 0
+            and not self._crossfade_triggered
+            and duration >= crossfade_ms * 2 + 4000
+            and position >= duration - crossfade_ms
+        ):
+            self._crossfade_triggered = True
+            self._end_ticks = 0
+            notify = getattr(self._player, "notify_natural_end", None)
+            if callable(notify):
+                notify()
             return
         if position < duration - 400:
             self._end_ticks = 0
@@ -184,6 +199,7 @@ class PlayerViewModel(BaseViewModel):
         self._stall_last_move = time.monotonic()
         self._last_duration = -1
         self._end_ticks = 0
+        self._crossfade_triggered = False
         self.track_changed.emit(track)
         self.position_changed.emit(0)
         catalog = self._track_catalog_ms(track)

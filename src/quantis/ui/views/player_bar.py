@@ -106,6 +106,7 @@ class PlayerBar(QFrame):
     lyrics_toggle_requested = Signal()
     hide_ui_requested = Signal()
     mini_player_requested = Signal()
+    equalizer_requested = Signal()
 
     def __init__(
         self,
@@ -287,6 +288,11 @@ class PlayerBar(QFrame):
         self._lyrics_btn = self._make_button("lyrics.svg", "Текст песни")
         self._lyrics_btn.setCheckable(True)
         self._lyrics_btn.clicked.connect(self._on_lyrics_clicked)
+        self._eq_btn = self._make_button("equalizer.svg", "Эквалайзер")
+        self._eq_btn.setCheckable(True)
+        self._eq_btn.clicked.connect(self._on_eq_clicked)
+        self._sync_eq_button()
+        UiPreferences().audio_changed.connect(self._sync_eq_button)
         self._download_btn = self._make_button("download.svg", "Скачать")
         self._download_btn.setEnabled(False)
         self._download_btn.clicked.connect(self._on_download_clicked)
@@ -314,6 +320,7 @@ class PlayerBar(QFrame):
         for widget in (
             self._lyrics_btn,
             self._queue_btn,
+            self._eq_btn,
             self._download_btn,
             self._playlist_btn,
             self._hide_ui_btn,
@@ -598,6 +605,16 @@ class PlayerBar(QFrame):
         )
         self._set_hint(self._like_btn, "Убрать из любимых" if liked else "В любимые")
         self._repolish(self._like_btn)
+
+    def _on_eq_clicked(self) -> None:
+        self._sync_eq_button()
+        self.equalizer_requested.emit()
+
+    def _sync_eq_button(self) -> None:
+        if hasattr(self, "_eq_btn"):
+            self._eq_btn.blockSignals(True)
+            self._eq_btn.setChecked(UiPreferences().equalizer_enabled)
+            self._eq_btn.blockSignals(False)
 
     def _on_add_to_playlist_clicked(self) -> None:
         track = self._current_track

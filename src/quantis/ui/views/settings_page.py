@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -293,6 +294,8 @@ class SettingsPage(QWidget):
         music_body.addWidget(self._retag_status)
         self._add_row(group, music_row)
 
+        self._build_cache_row(group)
+
         data_row, data_body = self._row(
             "Каталог данных",
             "База истории, плейлисты, токены, плагины и пользовательские обои",
@@ -325,6 +328,8 @@ class SettingsPage(QWidget):
         self._engine_label.setObjectName("settingsRowDesc")
         engine_body.addWidget(self._engine_label)
         self._add_row(group, engine_row)
+
+        self._build_audio_group(panel_layout)
 
         group = self._begin_group(panel_layout, "О приложении")
 
@@ -398,6 +403,8 @@ class SettingsPage(QWidget):
             self._prefs.wallpaper_changed,
             self._prefs.eco_changed,
             self._prefs.youtube_captions_changed,
+            self._prefs.audio_changed,
+            self._prefs.cache_changed,
         ):
             signal.connect(self._sync_from_preferences)
         self._sync_from_preferences()
@@ -405,6 +412,162 @@ class SettingsPage(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._refresh_wallpapers()
+        self._sync_cache_stats()
+
+    def _build_audio_group(self, panel_layout: QVBoxLayout) -> None:
+        group = self._begin_group(panel_layout, "Звук")
+
+        cf_row, cf_body = self._row(
+            "Кроссфейд между треками",
+            "Плавный переход: текущий трек затухает, пока следующий набирает громкость.",
+        )
+        cf_controls = QHBoxLayout()
+        cf_controls.setContentsMargins(0, 4, 0, 0)
+        cf_controls.setSpacing(12)
+        self._crossfade_slider = QSlider(Qt.Orientation.Horizontal)
+        self._crossfade_slider.setRange(0, 12)
+        self._crossfade_slider.setFixedWidth(200)
+        self._crossfade_slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._crossfade_slider.valueChanged.connect(self._on_crossfade_changed)
+        self._crossfade_value = QLabel("Выкл")
+        self._crossfade_value.setObjectName("settingsRowDesc")
+        self._crossfade_value.setMinimumWidth(64)
+        cf_controls.addWidget(self._crossfade_slider)
+        cf_controls.addWidget(self._crossfade_value)
+        cf_controls.addStretch()
+        cf_body.addLayout(cf_controls)
+        self._add_row(group, cf_row)
+
+        eq_row, eq_body = self._row(
+            "Эквалайзер",
+            "10-полосный графический эквалайзер с пресетами и предусилением.",
+        )
+        self._eq_status = QLabel()
+        self._eq_status.setObjectName("settingsRowDesc")
+        eq_body.addWidget(self._eq_status)
+        eq_buttons = QHBoxLayout()
+        eq_buttons.setContentsMargins(0, 4, 0, 0)
+        self._eq_open_btn = QPushButton("Открыть эквалайзер…")
+        self._eq_open_btn.setObjectName("settingsButton")
+        self._eq_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._eq_open_btn.clicked.connect(self._on_open_equalizer)
+        eq_buttons.addWidget(self._eq_open_btn)
+        eq_buttons.addStretch()
+        eq_body.addLayout(eq_buttons)
+        self._add_row(group, eq_row)
+
+    def _build_cache_row(self, group: QVBoxLayout) -> None:
+        from quantis.services.disk_audio_cache import CACHE_LIMIT_CHOICES_MB
+
+        cache_row, cache_body = self._row(
+            "Умный кэш прослушивания (LRU)",
+            "Сохраняет прослушанные треки во временный кэш для мгновенного повтора "
+            "и работы без сети. Старые файлы автоматически удаляются при достижении лимита.",
+        )
+        self._cache_enabled_cb = QCheckBox("Кэшировать прослушанные треки")
+        self._cache_enabled_cb.setObjectName("settingsCheck")
+        self._cache_enabled_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cache_enabled_cb.toggled.connect(self._on_cache_enabled_toggled)
+        cache_body.addWidget(self._cache_enabled_cb)
+
+        controls = QHBoxLayout()
+        controls.setContentsMargins(0, 4, 0, 0)
+        controls.setSpacing(10)
+        limit_label = QLabel("Лимит места:")
+        limit_label.setObjectName("settingsRowDesc")
+        controls.addWidget(limit_label)
+
+        self._cache_limit_combo = QComboBox()
+        self._cache_limit_combo.setObjectName("themeCombo")
+        self._cache_limit_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        for mb in CACHE_LIMIT_CHOICES_MB:
+            text = f"{mb // 1024} ГБ" if mb >= 1024 else f"{mb} МБ"
+            self._cache_limit_combo.addItem(text, mb)
+        self._cache_limit_combo.currentIndexChanged.connect(
+            self._on_cache_limit_changed
+        )
+        controls.addWidget(self._cache_limit_combo)
+
+        self._cache_clear_btn = QPushButton("Очистить кэш")
+        self._cache_clear_btn.setObjectName("settingsButton")
+        self._cache_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cache_clear_btn.clicked.connect(self._on_clear_cache)
+        controls.addWidget(self._cache_clear_btn)
+        controls.addStretch()
+        cache_body.addLayout(controls)
+
+        self._cache_stats_label = QLabel()
+        self._cache_stats_label.setObjectName("settingsRowDesc")
+        cache_body.addWidget(self._cache_stats_label)
+        self._add_row(group, cache_row)
+
+    def _on_crossfade_changed(self, seconds: int) -> None:
+        self._crossfade_value.setText("Выкл" if seconds <= 0 else f"{seconds} с")
+        self._prefs.set_crossfade_sec(seconds)
+
+    def _on_open_equalizer(self) -> None:
+        from quantis.ui.views.widgets.equalizer_dialog import EqualizerDialog
+
+        dialog = EqualizerDialog(self._prefs, parent=self)
+        dialog.exec()
+        self._sync_audio_controls()
+
+    def _on_cache_enabled_toggled(self, checked: bool) -> None:
+        self._prefs.set_audio_cache_enabled(checked)
+        self._cache_limit_combo.setEnabled(checked)
+
+    def _on_cache_limit_changed(self, index: int) -> None:
+        mb = self._cache_limit_combo.itemData(index)
+        if isinstance(mb, int):
+            self._prefs.set_audio_cache_limit_mb(mb)
+            from quantis.services.disk_audio_cache import DiskAudioCache
+
+            DiskAudioCache.instance().prune(mb * 1024 * 1024)
+            self._sync_cache_stats()
+
+    def _on_clear_cache(self) -> None:
+        from quantis.services.disk_audio_cache import DiskAudioCache
+
+        DiskAudioCache.instance().clear()
+        self._sync_cache_stats()
+
+    def _sync_audio_controls(self) -> None:
+        from quantis.player.equalizer import EQ_PRESETS
+
+        cf = self._prefs.crossfade_sec
+        self._crossfade_slider.blockSignals(True)
+        self._crossfade_slider.setValue(cf)
+        self._crossfade_slider.blockSignals(False)
+        self._crossfade_value.setText("Выкл" if cf <= 0 else f"{cf} с")
+
+        if self._prefs.equalizer_enabled:
+            preset_id = self._prefs.equalizer_preset
+            preset_info = EQ_PRESETS.get(preset_id)
+            preset_name = preset_info[0] if preset_info else "Свой"
+            self._eq_status.setText(f"Включён · {preset_name}")
+        else:
+            self._eq_status.setText("Выключен")
+
+    def _sync_cache_stats(self) -> None:
+        from quantis.services.disk_audio_cache import DiskAudioCache, format_cache_size
+
+        enabled = self._prefs.audio_cache_enabled
+        self._cache_enabled_cb.blockSignals(True)
+        self._cache_enabled_cb.setChecked(enabled)
+        self._cache_enabled_cb.blockSignals(False)
+        self._cache_limit_combo.setEnabled(enabled)
+
+        self._cache_limit_combo.blockSignals(True)
+        idx = self._cache_limit_combo.findData(self._prefs.audio_cache_limit_mb)
+        if idx >= 0:
+            self._cache_limit_combo.setCurrentIndex(idx)
+        self._cache_limit_combo.blockSignals(False)
+
+        total_bytes, count = DiskAudioCache.instance().stats()
+        self._cache_stats_label.setText(
+            f"Занято: {format_cache_size(total_bytes)} ({count} треков)"
+        )
+        self._cache_clear_btn.setEnabled(count > 0)
 
     def _build_network_group(self, panel_layout: QVBoxLayout) -> None:
         group = self._begin_group(panel_layout, "Сеть")
@@ -619,6 +782,8 @@ class SettingsPage(QWidget):
         self._theme_combo.blockSignals(False)
 
         self._sync_storage_labels()
+        self._sync_audio_controls()
+        self._sync_cache_stats()
         self._refresh_wallpapers(block_signals=True)
         self._sync_update_row()
 
