@@ -38,8 +38,37 @@ def _dark_theme() -> None:
     print("[quantis] p4a_hook: тёмный фон окна и заставки")
 
 
+# Android PackageManager (NativeLibraryHelper) при extractNativeLibs="true"
+# на Android <= 13 и OEM-прошивках (ColorOS/Realme, MIUI и др.) извлекает из
+# lib/<abi>/ только файлы вида lib*.so. Шаблон p4a qt и рецепт PySide6 кладут
+# туда Python-расширения Qt*.abi3.so без префикса lib и прописывают их в
+# load_local_libs — QtLoader падает на старте с UnsatisfiedLinkError
+# ("library '.../QtCore.abi3.so' not found") и вызывает System.exit(-1).
+# Сами модули Qt*.abi3.so уже лежат в libpybundle.so (site-packages/PySide6/)
+# и загружаются Python напрямую; в load_local_libs нужны только lib*.so
+# (libshiboken6.abi3.so, libpyside6.abi3.so, libpyside6qml.abi3.so и плагины).
+_ABI3_ITEM = "        <item>{{ arch }};Qt{{ qt_lib }}.abi3.so</item>\n"
+
+
+def _strip_non_lib_abi3() -> None:
+    libs_tmpl = Path("templates/libs.tmpl.xml")
+    if libs_tmpl.exists():
+        text = libs_tmpl.read_text(encoding="utf-8")
+        if _ABI3_ITEM in text:
+            libs_tmpl.write_text(text.replace(_ABI3_ITEM, "", 1), encoding="utf-8")
+            print("[quantis] p4a_hook: убрал Qt*.abi3.so из load_local_libs (Android <= 13)")
+
+    removed = 0
+    for path in Path("libs").glob("*/Qt*.abi3.so"):
+        path.unlink(missing_ok=True)
+        removed += 1
+    if removed:
+        print(f"[quantis] p4a_hook: убрал {removed} дублей Qt*.abi3.so из libs/")
+
+
 def before_apk_build(toolchain) -> None:
     # В шаблоне бутстрапа qt нет res/mipmap-anydpi-v26, а build.py пишет туда
     # icon.xml адаптивного значка, не создавая папку (FileNotFoundError).
     Path("src/main/res/mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
     _dark_theme()
+    _strip_non_lib_abi3()
