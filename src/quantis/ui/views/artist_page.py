@@ -36,6 +36,7 @@ from quantis.ui.views.widgets.page_layout import PAGE_MARGINS
 from quantis.ui.views.widgets.playlist_art import PlaylistArtLayer, pick_art_path
 from quantis.ui.views.widgets.playlist_card import playlist_tracks_label
 from quantis.ui.views.widgets.playlist_track_delegate import PlaylistTrackDelegate
+from quantis.ui.views.widgets.search_cards import SLIM_SCROLLBAR_QSS
 
 _SOURCE_NAMES = {
     "yandex": "ЯНДЕКС МУЗЫКА",
@@ -235,12 +236,13 @@ class ArtistPage(QWidget):
         sim_col.addWidget(sim_title)
 
         sim_scroll = QScrollArea()
+        sim_scroll.setObjectName("similarArtistsScroll")
         sim_scroll.setWidgetResizable(True)
-        sim_scroll.setFixedHeight(46)
+        sim_scroll.setFixedHeight(44)
         sim_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         sim_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sim_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        sim_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        sim_scroll.setStyleSheet(SLIM_SCROLLBAR_QSS)
         self._similar_host = QWidget()
         self._similar_host.setObjectName("similarArtistsHost")
         self._similar_host.setStyleSheet(

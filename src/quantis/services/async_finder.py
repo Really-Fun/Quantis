@@ -284,7 +284,7 @@ class AsyncYandexFinder(AsyncFinderInterface):
                 continue
             seen_artists.add(parsed.artist_id)
             artists.append(parsed)
-            if len(artists) >= 6:
+            if len(artists) >= 10:
                 break
 
         playlists_block = getattr(search_result, "playlists", None)
@@ -297,7 +297,7 @@ class AsyncYandexFinder(AsyncFinderInterface):
                 continue
             seen_playlists.add(pl_key)
             playlists.append(parsed_pl)
-            if len(playlists) >= 6:
+            if len(playlists) >= 10:
                 break
 
         return SearchBundle(tracks=tracks, artists=artists, playlists=playlists)
@@ -622,6 +622,7 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
         tracks: list[Track] = []
         artists: list[ArtistResult] = []
         playlists: list[PlaylistResult] = []
+        seen_tracks: set[str] = set()
         seen_artists: set[str] = set()
         seen_playlists: set[str] = set()
 
@@ -632,7 +633,8 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
                 rtype = str(item.get("resultType") or "").lower()
                 if rtype in ("song", "video") and len(tracks) < value:
                     video_id = str(item.get("videoId") or item.get("video_id") or "")
-                    if is_youtube_video_id(video_id):
+                    if is_youtube_video_id(video_id) and video_id not in seen_tracks:
+                        seen_tracks.add(video_id)
                         track_title = str(item.get("title") or "").strip() or video_id
                         tracks.append(
                             YoutubeTrack(
@@ -643,7 +645,7 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
                                 duration_ms=_youtube_duration_ms(item),
                             )
                         )
-                elif rtype == "artist" and len(artists) < 6:
+                elif rtype == "artist" and len(artists) < 10:
                     browse_id = str(item.get("browseId") or "").strip()
                     name = str(item.get("artist") or item.get("title") or "").strip()
                     if browse_id and name and browse_id not in seen_artists:
@@ -658,7 +660,7 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
                                 subtitle=subs or "YouTube Music",
                             )
                         )
-                elif rtype in ("playlist", "album") and len(playlists) < 6:
+                elif rtype in ("playlist", "album") and len(playlists) < 10:
                     browse_id = str(item.get("browseId") or "").strip()
                     pl_title = str(item.get("title") or "").strip()
                     if browse_id and pl_title and browse_id not in seen_playlists:
@@ -684,17 +686,17 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
 
         consume(raw_results)
 
-        if not artists:
+        if len(artists) < 6:
             try:
-                consume(self.client.search(query=title, filter="artists", limit=4) or [])
+                consume(self.client.search(query=title, filter="artists", limit=8) or [])
             except Exception:
                 logger.debug("YTMusic filter=artists failed", exc_info=True)
 
-        if not playlists:
+        if len(playlists) < 6:
             try:
                 consume(
                     self.client.search(
-                        query=title, filter="community_playlists", limit=4
+                        query=title, filter="community_playlists", limit=8
                     )
                     or []
                 )

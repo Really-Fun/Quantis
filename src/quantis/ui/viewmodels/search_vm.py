@@ -23,11 +23,47 @@ from quantis.ui.viewmodels.base_viewmodel import BaseViewModel
 logger = logging.getLogger(__name__)
 
 _SOURCE_FILTERS = ("all", "yandex", "youtube", "soundcloud")
+_INTERLEAVE_ORDER = ("youtube", "yandex", "soundcloud")
 _SOURCE_LABELS = {
     "yandex": "Yandex",
     "youtube": "YouTube",
     "soundcloud": "SoundCloud",
 }
+
+
+def interleave_by_source(
+    items: list,
+    *,
+    chunk: int = 2,
+    order: tuple[str, ...] = _INTERLEAVE_ORDER,
+) -> list:
+    """Чередует элементы по ``chunk`` штук с каждой платформы: 2 YT, 2 YM, 2 SC…"""
+    if not items or chunk <= 0:
+        return list(items)
+    buckets: dict[str, list] = {src: [] for src in order}
+    other: list = []
+    for item in items:
+        src = str(getattr(item, "source", "") or "").lower()
+        if src in buckets:
+            buckets[src].append(item)
+        else:
+            other.append(item)
+
+    result: list = []
+    offsets = {src: 0 for src in order}
+    while True:
+        progressed = False
+        for src in order:
+            bucket = buckets[src]
+            pos = offsets[src]
+            if pos < len(bucket):
+                result.extend(bucket[pos : pos + chunk])
+                offsets[src] = pos + chunk
+                progressed = True
+        if not progressed:
+            break
+    result.extend(other)
+    return result
 
 
 def _has_yandex_token() -> bool:
@@ -75,7 +111,7 @@ class SearchViewModel(BaseViewModel):
     @property
     def artists(self) -> list[ArtistResult]:
         if self._source_filter == "all":
-            return list(self._all_artists)
+            return interleave_by_source(self._all_artists, chunk=2)
         return [
             a for a in self._all_artists if str(a.source).lower() == self._source_filter
         ]
@@ -83,7 +119,7 @@ class SearchViewModel(BaseViewModel):
     @property
     def playlists(self) -> list[PlaylistResult]:
         if self._source_filter == "all":
-            return list(self._all_playlists)
+            return interleave_by_source(self._all_playlists, chunk=2)
         return [
             p
             for p in self._all_playlists
@@ -129,7 +165,7 @@ class SearchViewModel(BaseViewModel):
 
     def _filtered_tracks(self) -> list[Track]:
         if self._source_filter == "all":
-            return list(self._all_tracks)
+            return interleave_by_source(self._all_tracks, chunk=2)
         return [
             t for t in self._all_tracks if str(t.source).lower() == self._source_filter
         ]

@@ -99,7 +99,7 @@ class AsyncSoundCloudFinder:
                         ie._API_V2_BASE + "search/users",
                         title,
                         "Searching users",
-                        query={"q": title, "limit": 5},
+                        query={"q": title, "limit": 10},
                         headers=ie._HEADERS,
                     )
                     for item in (u_data or {}).get("collection") or []:
@@ -131,7 +131,7 @@ class AsyncSoundCloudFinder:
                         ie._API_V2_BASE + "search/playlists_without_albums",
                         title,
                         "Searching playlists",
-                        query={"q": title, "limit": 5},
+                        query={"q": title, "limit": 10},
                         headers=ie._HEADERS,
                     )
                     for item in (p_data or {}).get("collection") or []:

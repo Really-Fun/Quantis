@@ -319,11 +319,48 @@ def test_youtube_search_all_and_load_artist_playlist() -> None:
     assert len(remote_pl) == 1
 
 
-def test_search_page_shows_artists_and_playlists_and_emits_clicks(qapp) -> None:
-    from quantis.ui.views.search_page import SearchPage
+def test_interleave_by_source_chunks_two_per_platform() -> None:
+    from quantis.ui.viewmodels.search_vm import interleave_by_source
 
-    artist = ArtistResult("41191", "Miyagi", "yandex", subtitle="Хип-хоп")
-    pl = PlaylistResult("1003", "Лучшее Miyagi", "yandex", track_count=20)
+    items = [
+        ArtistResult("y1", "Y1", "yandex"),
+        ArtistResult("y2", "Y2", "yandex"),
+        ArtistResult("y3", "Y3", "yandex"),
+        ArtistResult("t1", "T1", "youtube"),
+        ArtistResult("t2", "T2", "youtube"),
+        ArtistResult("t3", "T3", "youtube"),
+        ArtistResult("s1", "S1", "soundcloud"),
+        ArtistResult("s2", "S2", "soundcloud"),
+        ArtistResult("s3", "S3", "soundcloud"),
+    ]
+    ordered = interleave_by_source(items, chunk=2)
+    assert [a.artist_id for a in ordered] == [
+        "t1",
+        "t2",
+        "y1",
+        "y2",
+        "s1",
+        "s2",
+        "t3",
+        "y3",
+        "s3",
+    ]
+
+
+def test_search_page_shows_preview_and_full_entity_grid(qapp) -> None:
+    from quantis.ui.views.search_page import SearchPage, _playlist_subtitle
+
+    artists = [
+        ArtistResult(f"t{i}", f"YT {i}", "youtube") for i in range(4)
+    ] + [
+        ArtistResult(f"y{i}", f"YM {i}", "yandex") for i in range(4)
+    ]
+    playlists = [
+        PlaylistResult("p1", "Miyagi", "youtube", author="youtube", track_count=0),
+        PlaylistResult("p2", "Лучшее", "yandex", author="Яндекс", track_count=20),
+    ]
+    assert _playlist_subtitle(playlists[0]) == "YouTube Music"
+    assert _playlist_subtitle(playlists[1]) == "Яндекс · 20 треков"
 
     class _Vm(QObject):
         results_changed = Signal()
@@ -335,8 +372,8 @@ def test_search_page_shows_artists_and_playlists_and_emits_clicks(qapp) -> None:
         def __init__(self) -> None:
             super().__init__()
             self.model = TrackListModel()
-            self.artists = [artist]
-            self.playlists = [pl]
+            self.artists = artists
+            self.playlists = playlists
 
         def search(self, _text: str) -> None:
             pass
@@ -351,21 +388,26 @@ def test_search_page_shows_artists_and_playlists_and_emits_clicks(qapp) -> None:
     page = SearchPage(vm)  # type: ignore[arg-type]
     vm.results_changed.emit()
 
+    # Во вкладке «Всё» — компактная полка не больше 6 карточек и кнопка «Показать всех».
     assert not page._artists_section.isHidden()
+    assert len(page._preview_artist_cards) == 6
+    assert not page._artists_see_all.isHidden()
     assert not page._playlists_section.isHidden()
+    assert page._entity_grid_scroll.isHidden()
     assert page._empty.isHidden()
 
-    # Переключаемся на вкладку «Авторы»: плейлисты и треки скрываются.
-    page._set_kind_filter("artists")
-    assert not page._artists_section.isHidden()
+    # Во вкладке «Авторы» — полная сетка со всеми 8 авторами, компактные полки скрыты.
+    page._switch_to_tab("artists")
+    assert page._artists_section.isHidden()
     assert page._playlists_section.isHidden()
     assert page._list.isHidden()
+    assert not page._entity_grid_scroll.isHidden()
+    assert len(page._grid_cards) == 8
 
     clicked_artists: list[ArtistResult] = []
     page.artist_clicked.connect(clicked_artists.append)
-    first_card = page._artists_row.itemAt(0).widget()
-    first_card.clicked.emit()
-    assert clicked_artists == [artist]
+    page._grid_cards[0].clicked.emit()
+    assert clicked_artists == [artists[0]]
 
 
 def test_artist_page_renders_metadata_tracks_and_similar(qapp) -> None:
