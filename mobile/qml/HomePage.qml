@@ -11,7 +11,7 @@ Flickable {
     id: page
     signal searchRequested(string query)
     signal playerRequested()
-    signal accountRequested()
+    signal settingsRequested()
 
     function open(kind, ref, title) { window.openPage(page.StackView.view, kind, ref, title) }
     // Плитки «Твоей медиатеки»: Мне нравится, свои плейлисты, плейлисты Яндекса.
@@ -100,9 +100,9 @@ Flickable {
                 font.letterSpacing: 3
             }
             IconButton {
-                iconName: "user"
-                label: app.loggedIn ? "Аккаунт Яндекс Музыки" : "Войти в Яндекс Музыку"
-                onClicked: page.accountRequested()
+                iconName: "settings"
+                label: "Настройки"
+                onClicked: page.settingsRequested()
             }
         }
 

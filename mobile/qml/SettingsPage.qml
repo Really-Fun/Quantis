@@ -1,8 +1,8 @@
-// Настройки: разделы «Вид», «Поиск», «Аккаунт», «О приложении».
-// Новая настройка — блок в своём разделе (или новый SectionLabel + блок)
-// и свойство с сеттером в backend.py, хранящееся в QSettings.
+// Настройки: сгруппированные карточки — Аккаунты сверху, Звук, Офлайн и кэш,
+// Интерфейс, сворачиваемый Прокси YouTube и О приложении.
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 Item {
@@ -10,42 +10,77 @@ Item {
     signal back()
     signal openAccount()
 
-    // Подзаголовок раздела — как в медиатеке.
+    property bool proxyExpanded: false
+
+    // Подзаголовок раздела.
     component SectionLabel: Text {
-        Layout.topMargin: 14
+        Layout.topMargin: 12
+        Layout.leftMargin: 4
         color: theme.textDim
         font.family: theme.ui
-        font.pixelSize: 13
+        font.pixelSize: 12
         font.weight: Font.DemiBold
         font.capitalization: Font.AllUppercase
-        font.letterSpacing: 0.8
+        font.letterSpacing: 1.0
     }
 
-    // Строка-переход: значок, название, подпись, стрелка.
+    // Тонкий разделитель между строками внутри одной карточки.
+    component Divider: Rectangle {
+        Layout.fillWidth: true
+        Layout.leftMargin: 16
+        Layout.rightMargin: 16
+        Layout.preferredHeight: 1
+        color: theme.stroke
+        opacity: 0.65
+    }
+
+    // Группа настроек в единой скруглённой карточке.
+    component SettingsGroup: Rectangle {
+        default property alias content: inner.data
+        Layout.fillWidth: true
+        implicitHeight: inner.implicitHeight
+        radius: theme.radius + 2
+        color: theme.surface
+        border.color: theme.stroke
+        ColumnLayout {
+            id: inner
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: 0
+        }
+    }
+
+    // Строка-переход внутри карточки: значок, название, подпись, стрелка.
     component LinkRow: ItemDelegate {
         id: row
         property string iconName
         property string caption
         property string hint
         property color hintColor: theme.textDim
+        property bool showChevron: true
+        property real chevronRotation: 0
         Layout.fillWidth: true
-        height: 72
+        implicitHeight: 64
+        padding: 0
+        leftPadding: 14
+        rightPadding: 14
         Accessible.name: caption + (hint ? ", " + hint : "")
         background: Rectangle {
-            radius: theme.radius
-            color: row.down ? theme.surfaceHigh : theme.surface
+            radius: theme.radius + 2
+            color: row.down ? theme.surfaceHigh : "transparent"
             Behavior on color { ColorAnimation { duration: theme.fast } }
         }
         contentItem: RowLayout {
-            spacing: 14
+            spacing: 12
             Rectangle {
-                Layout.preferredWidth: 44; Layout.preferredHeight: 44
-                radius: 22
+                Layout.preferredWidth: 38
+                Layout.preferredHeight: 38
+                radius: 19
                 color: theme.surfaceHigh
                 Image {
                     anchors.centerIn: parent
                     source: "icons/" + row.iconName + ".svg"
-                    sourceSize: Qt.size(22, 22)
+                    sourceSize: Qt.size(20, 20)
                     Accessible.ignored: true
                 }
             }
@@ -53,11 +88,13 @@ Item {
                 Layout.fillWidth: true
                 spacing: 2
                 Text {
+                    Layout.fillWidth: true
                     text: row.caption
                     color: theme.text
                     font.family: theme.ui
-                    font.pixelSize: 16
+                    font.pixelSize: 15
                     font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
                 Text {
                     Layout.fillWidth: true
@@ -70,14 +107,71 @@ Item {
                 }
             }
             Image {
+                visible: row.showChevron
                 source: "icons/chevron-right.svg"
                 sourceSize: Qt.size(20, 20)
-                opacity: 0.5
+                opacity: 0.55
+                rotation: row.chevronRotation
+                Behavior on rotation { NumberAnimation { duration: theme.fast } }
                 Accessible.ignored: true
             }
         }
     }
 
+    // Строка с тумблером (Switch) внутри карточки.
+    component ToggleRow: ItemDelegate {
+        id: trow
+        property string caption
+        property string hint: ""
+        property bool value: false
+        signal toggledValue(bool checked)
+        Layout.fillWidth: true
+        implicitHeight: hint.length > 0 ? 64 : 54
+        padding: 0
+        leftPadding: 16
+        rightPadding: 10
+        Accessible.name: caption + (hint ? ", " + hint : "")
+        Accessible.checked: value
+        onClicked: trow.toggledValue(!trow.value)
+        background: Rectangle {
+            radius: theme.radius + 2
+            color: trow.down ? theme.surfaceHigh : "transparent"
+            Behavior on color { ColorAnimation { duration: theme.fast } }
+        }
+        contentItem: RowLayout {
+            spacing: 10
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    Layout.fillWidth: true
+                    text: trow.caption
+                    color: trow.enabled ? theme.text : theme.textDim
+                    font.family: theme.ui
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: trow.hint
+                    color: theme.textDim
+                    font.family: theme.ui
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+            }
+            Switch {
+                checked: trow.value
+                enabled: trow.enabled
+                Material.accent: theme.accent
+                onToggled: trow.toggledValue(checked)
+            }
+        }
+    }
+
+    // Шапка экрана.
     RowLayout {
         id: header
         anchors.top: parent.top
@@ -85,8 +179,10 @@ Item {
         anchors.right: parent.right
         anchors.topMargin: 8
         anchors.leftMargin: theme.gutter - 12
+        anchors.rightMargin: theme.gutter
         IconButton { iconName: "chevron-left"; label: "Назад"; onClicked: page.back() }
         Text {
+            Layout.fillWidth: true
             text: "Настройки"
             color: theme.text
             font.family: theme.display
@@ -104,7 +200,7 @@ Item {
         contentWidth: width
         contentHeight: column.implicitHeight + 32
         flickableDirection: Flickable.VerticalFlick
-        boundsBehavior: Flickable.StopAtBounds
+        boundsBehavior: Flickable.DragOverBounds
         clip: true
         ScrollIndicator.vertical: ScrollIndicator {}
 
@@ -112,202 +208,236 @@ Item {
             id: column
             x: theme.gutter
             width: scroller.width - 2 * theme.gutter
-            spacing: 10
+            spacing: 8
 
-            // --- Вид ---------------------------------------------------------
-            SectionLabel { text: "Вид"; Layout.topMargin: 4 }
-            OnboardingCard {
-                title: "Живой"
-                subtitle: "Аврора и вращение пластинки"
-                iconName: "music"
-                tone: theme.accentPink
-                selected: app.motion
-                onClicked: app.setMotion(true)
-            }
-            OnboardingCard {
-                title: "Спокойный"
-                subtitle: "Без анимации, бережёт батарею"
-                iconName: "moon"
-                tone: theme.accentCyan
-                selected: !app.motion
-                onClicked: app.setMotion(false)
-            }
-
-            // --- Поиск -------------------------------------------------------
-            SectionLabel { text: "Где искать" }
-            OnboardingCard {
-                title: "Яндекс Музыка"
-                subtitle: app.loggedIn ? "Треки, альбомы, исполнители" : "Нужен вход в аккаунт"
-                letter: "Я"
-                tone: theme.yandex
-                enabled: app.loggedIn
-                selected: app.source === "yandex"
-                onClicked: app.setSource("yandex")
-            }
-            OnboardingCard {
-                title: "YouTube"
-                subtitle: "Всё, что есть на YouTube Music"
-                iconName: "play"
-                tone: theme.youtube
-                selected: app.source === "youtube"
-                onClicked: app.setSource("youtube")
-            }
-            OnboardingCard {
-                title: "SoundCloud"
-                subtitle: "Ремиксы, сеты и андерграунд"
-                letter: "S"
-                tone: theme.soundcloud
-                selected: app.source === "soundcloud"
-                onClicked: app.setSource("soundcloud")
-            }
-
-            SectionLabel { text: "Прокси YouTube" }
-            InputField {
-                id: proxyAddress
-                Layout.fillWidth: true
-                Layout.minimumHeight: theme.touch
-                Accessible.name: "Адрес прокси YouTube"
-                placeholderText: "схема://хост:порт"
-                Component.onCompleted: text = app.youtubeProxy
-                echoMode: TextInput.PasswordEchoOnEdit
-                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-            }
-            Text {
-                Layout.fillWidth: true
-                text: "HTTP, SOCKS5 или SOCKS5H. Чтобы выключить прокси, сохраните пустое поле."
-                color: theme.textDim
-                font.family: theme.ui
-                wrapMode: Text.WordWrap
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                PillButton {
-                    Layout.fillWidth: true
-                    variant: "outlined"
-                    text: "Сохранить"
-                    onClicked: app.saveYoutubeProxy(proxyAddress.text)
-                }
-                PillButton {
-                    Layout.fillWidth: true
-                    variant: "outlined"
-                    text: "Проверить"
-                    onClicked: app.checkYoutubeProxy(proxyAddress.text)
+            // --- Аккаунты (сразу сверху для быстрого доступа) ---------------
+            SectionLabel { text: "Аккаунты"; Layout.topMargin: 6 }
+            SettingsGroup {
+                LinkRow {
+                    iconName: "user"
+                    caption: "Яндекс Музыка"
+                    hint: app.loggedIn ? (app.account || "Вход выполнен") : "Войти по OAuth-токену"
+                    hintColor: app.loggedIn ? theme.accentInk : theme.yandex
+                    onClicked: page.openAccount()
                 }
             }
-            Text {
-                Layout.fillWidth: true
-                text: app.youtubeProxyStatus
-                Accessible.name: text
-                color: theme.accentInk
-                font.family: theme.ui
-                wrapMode: Text.WordWrap
-            }
 
-            // --- Звук и воспроизведение --------------------------------------
-            SectionLabel { text: "Звук и воспроизведение" }
-            LinkRow {
-                iconName: "sliders"
-                caption: "Эквалайзер"
-                hint: app.eqEnabled ? (app.eqLabel + (app.eqBass > 0 ? " · бас +" + app.eqBass + "%" : "")) : "Выключен"
-                hintColor: app.eqEnabled ? theme.accentInk : theme.textDim
-                onClicked: equalizerSheet.open()
-            }
-            OnboardingCard {
-                title: "Автофоллбэк на YouTube"
-                subtitle: "Если трек из Яндекса или SoundCloud недоступен — найти замену на YouTube"
-                iconName: "play"
-                tone: theme.youtube
-                selected: app.autoFallbackYoutube
-                onClicked: app.setAutoFallbackYoutube(!app.autoFallbackYoutube)
-            }
-
-            // --- Умный офлайн-кэш --------------------------------------------
-            SectionLabel { text: "Умный офлайн-кэш" }
-            Text {
-                Layout.fillWidth: true
-                text: "Автоматически сохраняет прослушанные треки (после 15 с) в пределах лимита, чтобы они играли без сети. Скачанное вручную не удаляется."
-                color: theme.textDim
-                font.family: theme.ui
-                font.pixelSize: 13
-                wrapMode: Text.WordWrap
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: 8
-                Repeater {
-                    model: [
-                        { mb: 0, label: "Выкл" },
-                        { mb: 250, label: "250 МБ" },
-                        { mb: 500, label: "500 МБ" },
-                        { mb: 1024, label: "1 ГБ" },
-                        { mb: 2048, label: "2 ГБ" }
-                    ]
-                    delegate: PillButton {
-                        required property var modelData
-                        text: modelData.label
-                        compact: true
-                        variant: app.smartCacheMb === modelData.mb ? "filled" : "outlined"
-                        onClicked: app.setSmartCacheMb(modelData.mb)
+            // --- Звук и поиск -----------------------------------------------
+            SectionLabel { text: "Звук и поиск" }
+            SettingsGroup {
+                LinkRow {
+                    iconName: "sliders"
+                    caption: "Эквалайзер"
+                    hint: app.eqEnabled
+                          ? (app.eqLabel + (app.eqBass > 0 ? " · бас +" + app.eqBass + "%" : ""))
+                          : "Выключен"
+                    hintColor: app.eqEnabled ? theme.accentInk : theme.textDim
+                    onClicked: equalizerSheet.open()
+                }
+                Divider {}
+                ToggleRow {
+                    caption: "Автофоллбэк на YouTube"
+                    hint: "Подбирать замену, если трек недоступен"
+                    value: app.autoFallbackYoutube
+                    onToggledValue: function (v) { app.setAutoFallbackYoutube(v) }
+                }
+                Divider {}
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.margins: 14
+                    spacing: 10
+                    Text {
+                        text: "Поиск по умолчанию"
+                        color: theme.text
+                        font.family: theme.ui
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [
+                                { id: "yandex", label: "Яндекс", needLogin: true },
+                                { id: "youtube", label: "YouTube", needLogin: false },
+                                { id: "soundcloud", label: "SoundCloud", needLogin: false }
+                            ]
+                            delegate: PillButton {
+                                required property var modelData
+                                text: modelData.label
+                                compact: true
+                                enabled: !modelData.needLogin || app.loggedIn
+                                variant: app.source === modelData.id ? "filled" : "outlined"
+                                onClicked: app.setSource(modelData.id)
+                            }
+                        }
                     }
                 }
             }
-            OnboardingCard {
-                title: "Автокэш «Любимого» по Wi-Fi"
-                subtitle: app.smartCacheMb > 0
-                          ? "Тихо докачивает лайкнутые треки в кэш на Wi-Fi"
-                          : "Сначала выберите лимит кэша выше"
-                iconName: "heart"
-                tone: theme.accentPink
-                enabled: app.smartCacheMb > 0
-                selected: app.autoCacheLikedWifi && app.smartCacheMb > 0
-                onClicked: app.setAutoCacheLikedWifi(!app.autoCacheLikedWifi)
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-                Text {
+
+            // --- Офлайн и кэш -----------------------------------------------
+            SectionLabel { text: "Офлайн и кэш" }
+            SettingsGroup {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    text: "В автокэше: " + (app.smartCacheBytes / (1024 * 1024)).toFixed(1) + " МБ"
-                    color: theme.textDim
-                    font.family: theme.ui
-                    font.pixelSize: 13
+                    Layout.margins: 14
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: "Умный офлайн-кэш"
+                                color: theme.text
+                                font.family: theme.ui
+                                font.pixelSize: 15
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                text: "Занято: " + (app.smartCacheBytes / (1024 * 1024)).toFixed(1) + " МБ · скачанное вручную не удаляется"
+                                color: theme.textDim
+                                font.family: theme.ui
+                                font.pixelSize: 12
+                            }
+                        }
+                        PillButton {
+                            text: "Очистить"
+                            variant: "text"
+                            compact: true
+                            enabled: app.smartCacheBytes > 0
+                            onClicked: app.clearSmartCache()
+                        }
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: [
+                                { mb: 0, label: "Выкл" },
+                                { mb: 250, label: "250 МБ" },
+                                { mb: 500, label: "500 МБ" },
+                                { mb: 1024, label: "1 ГБ" },
+                                { mb: 2048, label: "2 ГБ" }
+                            ]
+                            delegate: PillButton {
+                                required property var modelData
+                                text: modelData.label
+                                compact: true
+                                variant: app.smartCacheMb === modelData.mb ? "filled" : "outlined"
+                                onClicked: app.setSmartCacheMb(modelData.mb)
+                            }
+                        }
+                    }
                 }
-                PillButton {
-                    text: "Очистить кэш"
-                    variant: "outlined"
-                    compact: true
-                    enabled: app.smartCacheBytes > 0
-                    onClicked: app.clearSmartCache()
+                Divider {}
+                ToggleRow {
+                    caption: "Автокэш «Любимого» по Wi-Fi"
+                    hint: app.smartCacheMb > 0
+                          ? "Тихо сохранять лайкнутые треки при Wi-Fi"
+                          : "Сначала выберите лимит кэша выше"
+                    enabled: app.smartCacheMb > 0
+                    value: app.autoCacheLikedWifi && app.smartCacheMb > 0
+                    onToggledValue: function (v) { app.setAutoCacheLikedWifi(v) }
                 }
             }
 
-            // --- Аккаунт -----------------------------------------------------
-            SectionLabel { text: "Аккаунт" }
-            LinkRow {
-                iconName: "user"
-                caption: "Яндекс Музыка"
-                hint: app.loggedIn ? (app.account || "Вход выполнен") : "Не выполнен вход"
-                hintColor: app.loggedIn ? theme.textDim : theme.yandex
-                onClicked: page.openAccount()
+            // --- Интерфейс --------------------------------------------------
+            SectionLabel { text: "Интерфейс" }
+            SettingsGroup {
+                ToggleRow {
+                    caption: "Живой интерфейс"
+                    hint: "Аврора и вращение пластинки (выкл — экономит батарею)"
+                    value: app.motion
+                    onToggledValue: function (v) { app.setMotion(v) }
+                }
             }
 
-            // --- О приложении ------------------------------------------------
+            // --- Сеть (сворачиваемый блок прокси YouTube) -------------------
+            SectionLabel { text: "Сеть" }
+            SettingsGroup {
+                LinkRow {
+                    iconName: "radio"
+                    caption: "Прокси YouTube"
+                    hint: app.youtubeProxy ? "Настроен" : "Выключен"
+                    hintColor: app.youtubeProxy ? theme.accentInk : theme.textDim
+                    chevronRotation: page.proxyExpanded ? 90 : 0
+                    onClicked: page.proxyExpanded = !page.proxyExpanded
+                }
+                ColumnLayout {
+                    visible: page.proxyExpanded
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 14
+                    Layout.rightMargin: 14
+                    Layout.bottomMargin: 14
+                    spacing: 8
+                    InputField {
+                        id: proxyAddress
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: theme.touch
+                        Accessible.name: "Адрес прокси YouTube"
+                        placeholderText: "socks5h://хост:порт или http://..."
+                        Component.onCompleted: text = app.youtubeProxy
+                        echoMode: TextInput.PasswordEchoOnEdit
+                        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "HTTP, SOCKS5 или SOCKS5H. Пустое поле выключает прокси."
+                        color: theme.textDim
+                        font.family: theme.ui
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        PillButton {
+                            Layout.fillWidth: true
+                            variant: "filled"
+                            compact: true
+                            text: "Сохранить"
+                            onClicked: app.saveYoutubeProxy(proxyAddress.text)
+                        }
+                        PillButton {
+                            Layout.fillWidth: true
+                            variant: "outlined"
+                            compact: true
+                            text: "Проверить"
+                            onClicked: app.checkYoutubeProxy(proxyAddress.text)
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: app.youtubeProxyStatus
+                        Accessible.name: text
+                        color: theme.accentInk
+                        font.family: theme.ui
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            // --- О приложении -----------------------------------------------
             SectionLabel { text: "О приложении" }
-            LinkRow {
-                iconName: "radio"
-                caption: "Показать приветствие"
-                hint: "Пройти первые шаги заново"
-                onClicked: app.showOnboarding()
+            SettingsGroup {
+                LinkRow {
+                    iconName: "music"
+                    caption: "Показать приветствие"
+                    hint: "Пройти первые шаги заново"
+                    onClicked: app.showOnboarding()
+                }
             }
             Text {
                 Layout.fillWidth: true
-                Layout.topMargin: 6
+                Layout.topMargin: 8
                 text: "Quantis Mobile · бета"
                 color: theme.textDim
                 horizontalAlignment: Text.AlignHCenter
                 font.family: theme.ui
-                font.pixelSize: 13
+                font.pixelSize: 12
             }
         }
     }

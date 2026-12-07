@@ -39,6 +39,17 @@ ApplicationWindow {
         id: collectionPage
         CollectionPage {}
     }
+    Component {
+        id: homeAccountPage
+        AccountPage { onBack: homeStack.pop() }
+    }
+    Component {
+        id: homeSettingsPage
+        SettingsPage {
+            onBack: homeStack.pop()
+            onOpenAccount: homeStack.push(homeAccountPage)
+        }
+    }
 
     // Окно python-for-android уже начинается под строкой состояния и
     // кончается над панелью навигации, а SafeArea.margins всё равно сообщает
@@ -76,10 +87,7 @@ ApplicationWindow {
                             searchPage.runQuery(query)
                     }
                     onPlayerRequested: player.open()
-                    onAccountRequested: {
-                        window.tab = 2
-                        libraryPage.openAccount()
-                    }
+                    onSettingsRequested: if (homeStack.depth === 1) homeStack.push(homeSettingsPage)
                 }
             }
             StackView {
