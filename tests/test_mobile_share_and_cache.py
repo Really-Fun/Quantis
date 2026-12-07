@@ -84,6 +84,22 @@ def test_parse_shared_text_unknown_returns_none(text: str):
     assert share_links.parse_shared_text(text) is None
 
 
+def test_track_share_url_and_text():
+    yt = sources.Result(sources.YOUTUBE, "dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", 213)
+    assert share_links.track_share_url(yt) == "https://youtu.be/dQw4w9WgXcQ"
+    assert share_links.track_share_text(yt) == "Rick Astley — Never Gonna Give You Up\nhttps://youtu.be/dQw4w9WgXcQ"
+
+    ya_plain = sources.Result(sources.YANDEX, "67890", "Трек", "Артист", 180)
+    assert share_links.track_share_url(ya_plain) == "https://music.yandex.ru/track/67890"
+
+    ya_pair = sources.Result(sources.YANDEX, "67890:12345", "Трек", "", 180)
+    assert share_links.track_share_url(ya_pair) == "https://music.yandex.ru/album/12345/track/67890"
+    assert share_links.track_share_text(ya_pair) == "Трек\nhttps://music.yandex.ru/album/12345/track/67890"
+
+    sc = sources.Result(sources.SOUNDCLOUD, "https://soundcloud.com/a/b", "Mix", "DJ", 300)
+    assert share_links.track_share_url(sc) == "https://soundcloud.com/a/b"
+
+
 # --- умный офлайн-кэш -----------------------------------------------------
 
 

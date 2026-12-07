@@ -242,6 +242,9 @@ class MediaControls:
             self._poll_shared = jni.method_id(
                 cls, "pollShared", "()Ljava/lang/String;", static=True
             )
+            self._share_text = jni.method_id(
+                cls, "shareText", "(Ljava/lang/String;Ljava/lang/String;)V", static=True
+            )
             self._is_wifi = jni.method_id(cls, "isWifi", "()Z", static=True)
             self._set_eq = jni.method_id(cls, "setEqualizer", "(ZIIIIII)V", static=True)
             self._release = jni.method_id(cls, "release", "()V", static=True)
@@ -335,6 +338,30 @@ class MediaControls:
         except Exception:
             log.exception("Не удалось прочитать общую ссылку")
             return ""
+
+    def share_text(self, text: str, subject: str = "") -> bool:
+        """Открыть системное меню «Поделиться» на Android; False — вне Android."""
+        jni = self._jni
+        if jni is None or not text:
+            return False
+        try:
+            jtext = jni.string(text)
+            jsubject = jni.string(subject)
+            try:
+                jni.call(
+                    _CALL_STATIC_VOID_METHOD_A,
+                    None,
+                    self._cls,
+                    self._share_text,
+                    jni.jvalues(jtext, jsubject),
+                )
+            finally:
+                jni.delete(jtext)
+                jni.delete(jsubject)
+            return True
+        except Exception:
+            log.exception("Не удалось открыть «Поделиться»")
+            return False
 
     def is_wifi(self) -> bool:
         """True на Wi-Fi (и на компьютере — для отладки)."""

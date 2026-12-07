@@ -111,6 +111,11 @@ Menu {
         onTriggered: app.removeFromPlaylist(menu.trackIndex)
     }
     MenuItem {
+        text: "Поделиться"
+        icon.source: "icons/share.svg"
+        onTriggered: app.shareFrom(menu.listName, menu.trackIndex)
+    }
+    MenuItem {
         text: menu.downloadState === 2 ? "Удалить с телефона"
             : menu.downloadState === 1 ? "Скачивается…" : "Скачать"
         enabled: menu.downloadState !== 1

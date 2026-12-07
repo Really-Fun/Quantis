@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
-from sources import SOUNDCLOUD, YANDEX, YOUTUBE
+from sources import SOUNDCLOUD, YANDEX, YOUTUBE, Result, soundcloud_url
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'()]+", re.IGNORECASE)
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -100,3 +100,27 @@ def parse_shared_text(text: str) -> SharedTarget | None:
     """Разобрать текст из Android ACTION_SEND / ACTION_VIEW."""
     url = extract_url(text)
     return parse_music_url(url) if url else None
+
+
+def track_share_url(track: Result) -> str:
+    """Публичная ссылка на трек для «Поделиться из Quantis»."""
+    if track.source == YANDEX:
+        tid = str(track.track_id).strip()
+        if ":" in tid:
+            track_part, album_part = tid.split(":", 1)
+            if track_part.isdigit() and album_part.isdigit():
+                return f"https://music.yandex.ru/album/{album_part}/track/{track_part}"
+        return f"https://music.yandex.ru/track/{tid}"
+    if track.source == SOUNDCLOUD:
+        tid = str(track.track_id).strip()
+        if tid.startswith(("http://", "https://")):
+            return tid
+        return soundcloud_url(tid)
+    return f"https://youtu.be/{track.track_id}"
+
+
+def track_share_text(track: Result) -> str:
+    """Текст сообщения для системного меню «Поделиться»."""
+    url = track_share_url(track)
+    label = f"{track.artist} — {track.title}" if track.artist else track.title
+    return f"{label}\n{url}" if label else url

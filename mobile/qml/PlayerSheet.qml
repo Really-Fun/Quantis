@@ -49,7 +49,13 @@ Drawer {
                 font.weight: Font.Bold
                 font.letterSpacing: 1.6
             }
-            Item { implicitWidth: theme.touch; implicitHeight: theme.touch }
+            IconButton {
+                iconName: "share"
+                label: "Поделиться треком"
+                enabled: app.hasTrack
+                opacity: app.hasTrack ? 1 : 0.35
+                onClicked: app.shareCurrent()
+            }
         }
 
         Item { Layout.fillHeight: true; Layout.minimumHeight: 8 }

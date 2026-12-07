@@ -1275,6 +1275,28 @@ class AppController(QObject):
 
     # --- «Поделиться в Quantis» / открытие ссылок -------------------------
 
+    @Slot()
+    def shareCurrent(self) -> None:
+        """Поделиться текущим играющим треком."""
+        self._share_track(self._track())
+
+    @Slot(str, int)
+    def shareFrom(self, name: str, row: int) -> None:
+        """Поделиться треком из списка."""
+        self._share_track(self._item(name, row))
+
+    def _share_track(self, track: Result | None) -> None:
+        if track is None:
+            return
+        text = share_links.track_share_text(track)
+        if not self._controls.share_text(text, track.title):
+            from PySide6.QtGui import QGuiApplication
+
+            cb = QGuiApplication.clipboard()
+            if cb is not None:
+                cb.setText(text)
+            self._flash("Ссылка скопирована")
+
     @Slot(str)
     def openSharedText(self, text: str) -> None:
         """Открыть трек, плейлист или запрос из Android ACTION_SEND / ACTION_VIEW."""

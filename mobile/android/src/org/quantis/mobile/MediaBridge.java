@@ -277,6 +277,32 @@ public final class MediaBridge {
         return text == null ? "" : text;
     }
 
+    /** Открыть системное меню «Поделиться» (ACTION_SEND) с текстом/ссылкой. */
+    public static void shareText(final String text, final String subject) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        main.post(() -> {
+            Context ctx = context;
+            if (ctx == null) {
+                return;
+            }
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_TEXT, text);
+                if (subject != null && !subject.isEmpty()) {
+                    send.putExtra(Intent.EXTRA_SUBJECT, subject);
+                }
+                Intent chooser = Intent.createChooser(send, "Поделиться треком");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(chooser);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Не удалось открыть меню «Поделиться»", e);
+            }
+        });
+    }
+
     /** True, если активная сеть — Wi-Fi (для автокэша любимых треков). */
     public static boolean isWifi() {
         Context ctx = context;
