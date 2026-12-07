@@ -52,8 +52,8 @@ public final class MediaBridge {
     static final int NOTIFICATION_ID = 7301;
     private static final String TAG = "QuantisMedia";
     private static final String CHANNEL = "quantis_playback";
-    private static final String ACTION = "org.quantis.mobile.MEDIA_COMMAND";
-    private static final String EXTRA = "command";
+    static final String ACTION = "org.quantis.mobile.MEDIA_COMMAND";
+    static final String EXTRA = "command";
 
     private static final ConcurrentLinkedQueue<Long> commands = new ConcurrentLinkedQueue<>();
     private static final ConcurrentLinkedQueue<String> sharedTexts = new ConcurrentLinkedQueue<>();
@@ -72,6 +72,9 @@ public final class MediaBridge {
     private static int repeatMode; // 0 — выкл, 1 — всё, 2 — один трек
     private static String coverPath = "";
     private static Bitmap cover;
+    private static String lastMetaKey = "";
+    private static String lastStateKey = "";
+    private static String lastWidgetKey = "";
     private static Equalizer equalizer;
     private static BassBoost bassBoost;
 
@@ -372,6 +375,9 @@ public final class MediaBridge {
                 QuantisWidgetProvider.updateAll(context, "", "", false, null);
             }
             serviceStarted = false;
+            lastMetaKey = "";
+            lastStateKey = "";
+            lastWidgetKey = "";
             if (session != null) {
                 session.setActive(false);
                 session.release();
@@ -538,46 +544,69 @@ public final class MediaBridge {
         }
     }
 
+    static void enqueueCommand(long command) {
+        if (command != NONE) {
+            Log.i(TAG, "enqueue cmd=" + command);
+            commands.add(command);
+        }
+    }
+
     private static void publish() {
         if (session == null || context == null) {
             return;
         }
-        // Обложка — фон плеера в шторке (Android 13+) и картинка уведомления.
-        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                // Плеер в шторке (Android 13+) показывает только название и
-                // исполнителя — подпись уведомления и альбом он не выводит.
-                // Источник — во второй строке, после исполнителя.
-                .putString(MediaMetadata.METADATA_KEY_ARTIST,
-                        source.isEmpty() ? artist
-                                : artist.isEmpty() ? source : artist + " · " + source)
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, source)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
-        if (cover != null) {
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
-            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, cover);
+        String metaKey = title + "\0" + artist + "\0" + source + "\0" + duration + "\0" + coverPath;
+        boolean metaChanged = !metaKey.equals(lastMetaKey);
+        if (metaChanged) {
+            lastMetaKey = metaKey;
+            // Обложка — фон плеера в шторке (Android 13+) и картинка уведомления.
+            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    // Плеер в шторке (Android 13+) показывает только название и
+                    // исполнителя — подпись уведомления и альбом он не выводит.
+                    // Источник — во второй строке, после исполнителя.
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST,
+                            source.isEmpty() ? artist
+                                    : artist.isEmpty() ? source : artist + " · " + source)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, source)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+            if (cover != null) {
+                metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover);
+                metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, cover);
+            }
+            session.setMetadata(metadata.build());
         }
-        session.setMetadata(metadata.build());
-        // «Нравится» и повтор — свои кнопки рядом с перемоткой (Android 13+
-        // берёт их из состояния сессии, а не из кнопок уведомления).
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE
-                        | PlaybackState.ACTION_SKIP_TO_NEXT
-                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                        | PlaybackState.ACTION_SEEK_TO)
-                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        position, playing ? 1f : 0f)
-                .addCustomAction(new PlaybackState.CustomAction.Builder(
-                        ACTION_LIKE, liked ? "Убрать из «Нравится»" : "Нравится",
-                        drawable(context, liked ? "quantis_liked" : "quantis_like",
-                                android.R.drawable.star_off)).build())
-                .addCustomAction(new PlaybackState.CustomAction.Builder(
-                        ACTION_REPEAT, repeatLabel(),
-                        drawable(context, repeatIcon(), android.R.drawable.ic_menu_rotate)).build())
-                .build());
 
-        QuantisWidgetProvider.updateAll(context, title, artist, playing, cover);
+        String stateKey = playing + "\0" + liked + "\0" + repeatMode + "\0" + (position / 1000L);
+        boolean stateChanged = !stateKey.equals(lastStateKey);
+        if (stateChanged || metaChanged) {
+            lastStateKey = stateKey;
+            // «Нравится» и повтор — свои кнопки рядом с перемоткой (Android 13+
+            // берёт их из состояния сессии, а не из кнопок уведомления).
+            session.setPlaybackState(new PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                            | PlaybackState.ACTION_PLAY_PAUSE
+                            | PlaybackState.ACTION_SKIP_TO_NEXT
+                            | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                            | PlaybackState.ACTION_SEEK_TO)
+                    .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                            position, playing ? 1f : 0f)
+                    .addCustomAction(new PlaybackState.CustomAction.Builder(
+                            ACTION_LIKE, liked ? "Убрать из «Нравится»" : "Нравится",
+                            drawable(context, liked ? "quantis_liked" : "quantis_like",
+                                    android.R.drawable.star_off)).build())
+                    .addCustomAction(new PlaybackState.CustomAction.Builder(
+                            ACTION_REPEAT, repeatLabel(),
+                            drawable(context, repeatIcon(), android.R.drawable.ic_menu_rotate)).build())
+                    .build());
+        }
+
+        String widgetKey = title + "\0" + artist + "\0" + playing + "\0" + coverPath;
+        boolean widgetChanged = !widgetKey.equals(lastWidgetKey);
+        if (widgetChanged) {
+            lastWidgetKey = widgetKey;
+            QuantisWidgetProvider.updateAll(context, title, artist, playing, cover);
+        }
 
         if (!serviceStarted && playing) {
             // Служба переднего плана: без неё Android замораживает свёрнутое
@@ -590,9 +619,11 @@ public final class MediaBridge {
                 Log.w(TAG, "Служба переднего плана не запущена", e);
             }
         }
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, buildNotification(context));
+        if (metaChanged || widgetChanged || stateChanged) {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_ID, buildNotification(context));
+            }
         }
     }
 
@@ -645,7 +676,12 @@ public final class MediaBridge {
     }
 
     static PendingIntent commandPendingIntent(Context ctx, long command) {
-        Intent intent = new Intent(ACTION).setPackage(ctx.getPackageName()).putExtra(EXTRA, command);
+        // Явный broadcast в манифестный AppWidgetProvider: Android 14–16 не откладывает
+        // такие broadcast'ы в фоне (в отличие от динамически зарегистрированного ресивера).
+        Intent intent = new Intent(ctx, QuantisWidgetProvider.class)
+                .setAction(ACTION)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra(EXTRA, command);
         return PendingIntent.getBroadcast(ctx, (int) command, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

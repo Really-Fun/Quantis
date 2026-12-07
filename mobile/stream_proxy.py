@@ -336,6 +336,15 @@ def _pump(opener: Opener, start: int, last: int, out) -> bool:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
+    def handle_error(self, request, client_address) -> None:
+        # Android MediaPlayer резко закрывает сокет при переключении трека — это норма.
+        import sys
+
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
     def __init__(self, cache_dir: Path) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self._ssl = _ssl_context()

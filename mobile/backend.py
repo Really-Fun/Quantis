@@ -475,6 +475,7 @@ class AppController(QObject):
         self._wave_loading = False
         self._controls_cover_job = ""  # обложка для плашки, которую уже качаем
         self._wave_more_pending = False
+        self._wave_next_pending = False
         self._started_at: tuple[Result, int] | None = (
             None  # трек и позиция для feedback
         )
@@ -1910,10 +1911,16 @@ class AppController(QObject):
             self._wave_more_pending = False
             if tracks:
                 self._set_queue([*self._queue, *tracks])
+                if self._wave_next_pending:
+                    self._wave_next_pending = False
+                    self.next()
+            else:
+                self._wave_next_pending = False
 
         def failed(_text: str) -> None:
             if session is self._wave:
                 self._wave_more_pending = False
+                self._wave_next_pending = False
 
         self._run(session.more, (list(self._queue),), done, failed)
 
@@ -2340,6 +2347,11 @@ class AppController(QObject):
         self._stream_retries = 0
         self._wants_play = True
         self._loading = True
+        self._wave_next_pending = False
+        # Сразу обрываем старый буфер прокси и глушим вывод на время загрузки,
+        # чтобы запоздавший prepareAsync предыдущего трека не прорвался в звук.
+        self._stop_proxy_buffering()
+        self._set_muted(True)
         self._player.stop()
         self._player.setSource(QUrl())
         self._features.save()
@@ -2392,7 +2404,8 @@ class AppController(QObject):
                 self._wave.started, (self._queue[row],), lambda _: None, lambda _: None
             )
         if not self._proxy.is_proxied(url):
-            self._proxy.stop_buffering()  # файл с телефона или HLS: буфер не нужен
+            self._stop_proxy_buffering()  # файл с телефона или HLS: буфер не нужен
+        self._set_muted(False)
         self._player.setSource(QUrl(url))
         self._player.play()
         self._schedule_resume()
@@ -2453,6 +2466,7 @@ class AppController(QObject):
     def _finish_resolve_failed(self, text: str) -> None:
         self._loading = False
         self._wants_play = False
+        self._set_muted(False)
         self._set_status(text)
         self.playStateChanged.emit()
         self._sync_controls()
@@ -2611,6 +2625,7 @@ class AppController(QObject):
             self._play_at(self._current, self.position)
         else:
             self._wants_play = True
+            self._set_muted(False)
             self._player.play()
         self.playStateChanged.emit()
 
@@ -2619,6 +2634,12 @@ class AppController(QObject):
         row = self._next_index(manual=True)
         if row is not None:
             self._play_at(row)
+        elif self._wave is not None:
+            # Дошли до конца текущей пачки волны: запоминаем клик и сразу
+            # переключим трек, как только _wave_top_up принесёт следующую порцию.
+            self._wave_next_pending = True
+            self._set_status("Подгружаем волну…")
+            self._wave_top_up()
 
     @Slot()
     def previous(self) -> None:
@@ -2683,8 +2704,18 @@ class AppController(QObject):
             self._player.setPosition(pos)
         self.positionChanged.emit()
 
+    def _set_muted(self, muted: bool) -> None:
+        if self._audio is not None:
+            self._audio.setMuted(muted)
+
+    def _stop_proxy_buffering(self) -> None:
+        stop = getattr(self._proxy, "stop_buffering", None)
+        if callable(stop):
+            stop()
+
     def _clear_playback(self):
         self._wants_play = self._loading = False
+        self._set_muted(False)
         self._player.stop()
         self._player.setSource(QUrl())
         self.positionChanged.emit()
@@ -2694,6 +2725,17 @@ class AppController(QObject):
             self._controls.release()
 
     def _on_play_state(self, *_: object) -> None:
+        if self._loading and self._is_playing():
+            # Запоздавший prepareAsync от прошлого трека при быстром перелистывании.
+            self._player.stop()
+            return
+        if (
+            not self._loading
+            and self._is_playing()
+            and self._audio is not None
+            and self._audio.isMuted()
+        ):
+            self._audio.setMuted(False)
         self._prefetch.playing(self._is_playing())
         self._schedule_resume()
         self._features.sample(self._player.position(), self._is_playing())

@@ -34,6 +34,34 @@ public class QuantisWidgetProvider extends AppWidgetProvider {
     }
 
     @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent != null && MediaBridge.ACTION.equals(intent.getAction())) {
+            long cmd = intent.getLongExtra(MediaBridge.EXTRA, MediaBridge.NONE);
+            if (cmd != MediaBridge.NONE) {
+                if (MediaBridge.ready()) {
+                    MediaBridge.enqueueCommand(cmd);
+                } else {
+                    // Процесс был выгружен системой: открываем приложение, чтобы кнопка
+                    // виджета не уходила в пустоту.
+                    Intent launch = context.getPackageManager()
+                            .getLaunchIntentForPackage(context.getPackageName());
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                        try {
+                            context.startActivity(launch);
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        super.onReceive(context, intent);
+    }
+
+    @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] appWidgetIds) {
         updateIds(
                 context,
