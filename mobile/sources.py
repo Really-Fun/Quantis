@@ -93,7 +93,15 @@ class YoutubeStream:
 
 
 def search_youtube(query: str) -> list[Result]:
+    import share_links
     import yt_dlp
+
+    target = share_links.parse_shared_text(query)
+    if target is not None and target.source == YOUTUBE:
+        if target.kind == "youtube_playlist":
+            return youtube_playlist(target.ref)
+        if target.kind == "track":
+            return [youtube_track(target.ref)]
 
     opts = {"quiet": True, "no_warnings": True, "extract_flat": True}
     proxy = _youtube_proxy

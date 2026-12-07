@@ -195,3 +195,15 @@ def test_youtube_fallback_returns_none_when_empty(monkeypatch):
     orig = sources.Result(sources.SOUNDCLOUD, "sc1", "Rare Track", "Artist", 120)
     monkeypatch.setattr(sources, "search_youtube", lambda _q: [])
     assert sources.find_youtube_fallback(orig) is None
+
+
+def test_search_youtube_by_video_and_playlist_url(monkeypatch):
+    video = sources.Result(sources.YOUTUBE, "dQw4w9WgXcQ", "Rick", "Astley", 213)
+    plist = [sources.Result(sources.YOUTUBE, "abc12345678", "Song 1", "Band", 180)]
+    monkeypatch.setattr(sources, "youtube_track", lambda vid: video if vid == "dQw4w9WgXcQ" else None)
+    monkeypatch.setattr(sources, "youtube_playlist", lambda pid: plist if pid == "PL999" else [])
+
+    assert sources.search_youtube("https://youtu.be/dQw4w9WgXcQ?si=1") == [video]
+    assert sources.search_youtube("youtu.be/dQw4w9WgXcQ") == [video]
+    assert sources.search_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == [video]
+    assert sources.search_youtube("https://www.youtube.com/playlist?list=PL999") == plist

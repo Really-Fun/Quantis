@@ -2236,7 +2236,12 @@ class AppController(QObject):
     def _start_search(self, query: str, source: str) -> None:
         self._set_status("")  # прошлая ошибка не висит над новым поиском
         self._set_searching(True)
-        if source == YANDEX:
+        # Если в строку поиска вставили прямую ссылку на YouTube — ищем по ней
+        # сразу, даже если сейчас выбран чип Яндекса или SoundCloud.
+        shared = share_links.parse_shared_text(query)
+        if shared is not None and shared.source == YOUTUBE:
+            fn, args = sources.search_youtube, (query,)
+        elif source == YANDEX:
             fn, args = sources.search_yandex_all, (self._token, query)
         elif source == SOUNDCLOUD:
             fn, args = sources.search_soundcloud, (query,)

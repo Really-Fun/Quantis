@@ -12,7 +12,10 @@ from urllib.parse import parse_qs, urlparse
 
 from sources import SOUNDCLOUD, YANDEX, YOUTUBE, Result, soundcloud_url
 
-_URL_RE = re.compile(r"https?://[^\s<>\"'()]+", re.IGNORECASE)
+_URL_RE = re.compile(
+    r"(?:https?://|(?:www\.|m\.|music\.|on\.)?(?:youtu\.be|youtube\.com|music\.yandex\.(?:ru|com|by|kz)|soundcloud\.com)/)[^\s<>\"'()]+",
+    re.IGNORECASE,
+)
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
@@ -26,11 +29,14 @@ class SharedTarget:
 
 
 def extract_url(text: str) -> str | None:
-    """Достать первую http(s)-ссылку из текста «Поделиться»."""
+    """Достать первую http(s)-ссылку (или музыкальную ссылку без схемы) из текста."""
     match = _URL_RE.search(text or "")
     if not match:
         return None
-    return match.group(0).rstrip(".,!?;:")
+    raw = match.group(0).rstrip(".,!?;:")
+    if not raw.lower().startswith(("http://", "https://")):
+        raw = "https://" + raw
+    return raw
 
 
 def parse_music_url(url: str) -> SharedTarget | None:
