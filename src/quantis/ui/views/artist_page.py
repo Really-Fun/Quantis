@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import weakref
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
     QFont,
+    QFontMetrics,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -31,6 +35,8 @@ from quantis.ui.fonts import app_font
 from quantis.ui.playlist_actions import add_track_actions, show_add_to_playlist_menu
 from quantis.ui.viewmodels.playlist_vm import PlaylistViewModel
 from quantis.ui.views.playlist_page import PlaylistPage, PlaylistTrackTable
+from quantis.ui.views.widgets.cover_art import gradient_for_name
+from quantis.ui.views.widgets.delegate_paint_kit import paint_colors
 from quantis.ui.views.widgets.elided_label import ElidedLabel
 from quantis.ui.views.widgets.page_layout import PAGE_MARGINS
 from quantis.ui.views.widgets.playlist_art import PlaylistArtLayer, pick_art_path
@@ -91,6 +97,113 @@ class _ArtistAvatar(QWidget):
         painter.setPen(QPen(QColor(255, 255, 255, 55), 1.5))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(rect)
+        painter.end()
+
+
+class _SimilarArtistPill(QAbstractButton):
+    """Стеклянная пилюля похожего артиста с круглым мини-аватаром."""
+
+    HEIGHT = 38
+    AVATAR = 26
+
+    def __init__(self, name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._name = name
+        self._pixmap = QPixmap()
+        self._hovered = False
+        self.setText(name)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setFixedHeight(self.HEIGHT)
+        fm = QFontMetrics(app_font(9.5, QFont.Weight.DemiBold))
+        text_w = min(190, fm.horizontalAdvance(name))
+        self.setFixedWidth(max(86, 6 + self.AVATAR + 9 + text_w + 14))
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.width(), self.HEIGHT)
+
+    def set_avatar_path(self, path: str | None) -> None:
+        if not path or not Path(path).is_file():
+            return
+        loaded = QPixmap(path)
+        if not loaded.isNull():
+            self._pixmap = loaded
+            self.update()
+
+    def enterEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        super().enterEvent(event)
+        self._hovered = True
+        self.update()
+
+    def leaveEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        super().leaveEvent(event)
+        self._hovered = False
+        self.update()
+
+    def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        colors = paint_colors()
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        radius = rect.height() / 2.0
+
+        bg = QColor(colors.bg_hover)
+        bg.setAlpha(44 if self._hovered else 20)
+        border = QColor(colors.accent if self._hovered else colors.border)
+        border.setAlpha(135 if self._hovered else max(28, colors.border.alpha()))
+        painter.setBrush(bg)
+        painter.setPen(QPen(border, 1.0))
+        painter.drawRoundedRect(rect, radius, radius)
+
+        # Круглый мини-аватар слева
+        av_rect = QRectF(
+            6.0, (self.HEIGHT - self.AVATAR) / 2.0, float(self.AVATAR), float(self.AVATAR)
+        )
+        clip = QPainterPath()
+        clip.addEllipse(av_rect)
+        painter.save()
+        painter.setClipPath(clip)
+        if not self._pixmap.isNull():
+            pw, ph = float(self._pixmap.width()), float(self._pixmap.height())
+            if pw > 0 and ph > 0:
+                scale = max(av_rect.width() / pw, av_rect.height() / ph)
+                sw, sh = pw * scale, ph * scale
+                draw_rect = QRectF(
+                    av_rect.center().x() - sw / 2.0,
+                    av_rect.center().y() - sh / 2.0,
+                    sw,
+                    sh,
+                )
+                painter.drawPixmap(draw_rect, self._pixmap, QRectF(0, 0, pw, ph))
+        else:
+            c1, c2 = gradient_for_name(self._name or "A")
+            grad = QLinearGradient(av_rect.topLeft(), av_rect.bottomRight())
+            grad.setColorAt(0.0, c1)
+            grad.setColorAt(1.0, c2)
+            painter.fillPath(clip, grad)
+            painter.setPen(QColor(255, 255, 255, 230))
+            painter.setFont(app_font(9.0, QFont.Weight.Bold))
+            painter.drawText(
+                av_rect, Qt.AlignmentFlag.AlignCenter, (self._name[:1] or "?").upper()
+            )
+        painter.restore()
+
+        # Имя артиста
+        text_x = av_rect.right() + 9.0
+        text_w = max(20.0, rect.right() - text_x - 12.0)
+        font = app_font(9.5, QFont.Weight.DemiBold)
+        painter.setFont(font)
+        painter.setPen(colors.title)
+        elided = QFontMetrics(font).elidedText(
+            self._name, Qt.TextElideMode.ElideRight, int(text_w)
+        )
+        painter.drawText(
+            QRectF(text_x, 0.0, text_w, float(self.HEIGHT)),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            elided,
+        )
         painter.end()
 
 
@@ -238,7 +351,7 @@ class ArtistPage(QWidget):
         sim_scroll = QScrollArea()
         sim_scroll.setObjectName("similarArtistsScroll")
         sim_scroll.setWidgetResizable(True)
-        sim_scroll.setFixedHeight(44)
+        sim_scroll.setFixedHeight(52)
         sim_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         sim_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sim_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -249,11 +362,12 @@ class ArtistPage(QWidget):
             "QWidget#similarArtistsHost { background: transparent; }"
         )
         self._similar_row = QHBoxLayout(self._similar_host)
-        self._similar_row.setContentsMargins(0, 0, 0, 0)
-        self._similar_row.setSpacing(8)
+        self._similar_row.setContentsMargins(0, 2, 0, 6)
+        self._similar_row.setSpacing(10)
         sim_scroll.setWidget(self._similar_host)
         sim_col.addWidget(sim_scroll)
         self._similar_box.setVisible(False)
+        self._similar_gen = 0
         layout.addWidget(self._similar_box)
 
         root.addWidget(column, stretch=1)
@@ -303,6 +417,8 @@ class ArtistPage(QWidget):
         self.art_layer.set_art(art_path, playlist.name)
 
     def _rebuild_similar(self, items: tuple[object, ...]) -> None:
+        self._similar_gen += 1
+        gen = self._similar_gen
         while self._similar_row.count():
             child = self._similar_row.takeAt(0)
             widget = child.widget()
@@ -315,16 +431,41 @@ class ArtistPage(QWidget):
             return
 
         for sim in artists:
-            btn = QPushButton(sim.name)
-            btn.setObjectName("sourceFilterChip")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFixedHeight(32)
-            btn.clicked.connect(
+            pill = _SimilarArtistPill(sim.name, parent=self._similar_host)
+            pill.clicked.connect(
                 lambda checked=False, chosen=sim: self.artist_selected.emit(chosen)
             )
-            self._similar_row.addWidget(btn)
+            self._similar_row.addWidget(pill)
+            if sim.cover_url and self._bridge is not None:
+                self._load_similar_avatar(pill, sim, gen)
         self._similar_row.addStretch()
         self._similar_box.setVisible(True)
+
+    def _load_similar_avatar(
+        self, pill: _SimilarArtistPill, artist: ArtistResult, gen: int
+    ) -> None:
+        if self._bridge is None:
+            return
+        pill_ref = weakref.ref(pill)
+
+        async def fetch() -> None:
+            from quantis.services.async_finder import _download_entity_cover
+
+            path = await _download_entity_cover(
+                artist.cover_url, artist.source, f"artist_{artist.artist_id}"
+            )
+            if not path or gen != self._similar_gen:
+                return
+
+            def apply() -> None:
+                widget = pill_ref()
+                if widget is not None and gen == self._similar_gen:
+                    widget.set_avatar_path(path)
+
+            if self._bridge is not None:
+                self._bridge.invoke_main(apply)
+
+        schedule(fetch(), self._bridge)
 
     def _on_covers_ready(self) -> None:
         self._sync_header()

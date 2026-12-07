@@ -132,6 +132,65 @@ def _yt_best_thumb(item: dict | None) -> str:
     return ""
 
 
+_YANDEX_GENRES: dict[str, str] = {
+    "rusbards": "Авторская песня",
+    "bards": "Авторская песня",
+    "rusrap": "Русский рэп",
+    "rap": "Рэп и хип-хоп",
+    "hiphop": "Хип-хоп",
+    "rusrock": "Русский рок",
+    "rock": "Рок",
+    "allrock": "Рок",
+    "ruspop": "Русская поп-музыка",
+    "pop": "Поп",
+    "electronics": "Электроника",
+    "dance": "Танцевальная",
+    "indie": "Инди",
+    "alternative": "Альтернатива",
+    "metal": "Метал",
+    "punk": "Панк",
+    "jazz": "Джаз",
+    "blues": "Блюз",
+    "classical": "Классика",
+    "rnb": "R&B",
+    "soul": "Соул",
+    "folk": "Фолк",
+    "rusfolk": "Русский фолк",
+    "shanson": "Шансон",
+    "chanson": "Шансон",
+    "soundtrack": "Саундтреки",
+    "estrada": "Эстрада",
+    "rusestrada": "Русская эстрада",
+    "relax": "Релакс",
+    "lofi": "Lo-Fi",
+    "house": "Хаус",
+    "techno": "Техно",
+    "dnb": "Drum & Bass",
+    "trance": "Транс",
+    "reggae": "Регги",
+    "country": "Кантри",
+    "kpop": "K-Pop",
+}
+
+
+def _format_yandex_genres(genres: list | tuple | None, limit: int = 2) -> str:
+    if not genres:
+        return ""
+    labels: list[str] = []
+    seen: set[str] = set()
+    for raw in genres:
+        key = str(raw or "").strip().lower()
+        if not key:
+            continue
+        pretty = _YANDEX_GENRES.get(key, key.replace("_", " ").capitalize())
+        if pretty not in seen:
+            seen.add(pretty)
+            labels.append(pretty)
+        if len(labels) >= limit:
+            break
+    return " · ".join(labels)
+
+
 def _parse_yandex_artist(raw: object) -> ArtistResult | None:
     artist_id = str(getattr(raw, "id", "") or "").strip()
     name = str(getattr(raw, "name", "") or "").strip()
@@ -140,9 +199,7 @@ def _parse_yandex_artist(raw: object) -> ArtistResult | None:
     cover_obj = getattr(raw, "cover", None)
     cover_uri = getattr(cover_obj, "uri", None) or getattr(raw, "og_image", None)
     genres = getattr(raw, "genres", None) or []
-    subtitle = ", ".join(str(g) for g in genres[:2] if g)
-    if not subtitle:
-        subtitle = "Яндекс Музыка"
+    subtitle = _format_yandex_genres(genres, limit=2) or "Яндекс Музыка"
     return ArtistResult(
         artist_id=artist_id,
         name=name,
@@ -345,7 +402,7 @@ class AsyncYandexFinder(AsyncFinderInterface):
         cover_uri = getattr(cover_obj, "uri", None) or getattr(info, "og_image", None)
         cover_url = _yandex_cover_url(cover_uri, size="600x600") or artist.cover_url
         genres = getattr(info, "genres", None) or []
-        subtitle = ", ".join(str(g) for g in genres[:3] if g) or artist.subtitle
+        subtitle = _format_yandex_genres(genres, limit=3) or artist.subtitle
         desc_obj = getattr(info, "description", None)
         description = str(getattr(desc_obj, "text", "") or "").strip()
 
