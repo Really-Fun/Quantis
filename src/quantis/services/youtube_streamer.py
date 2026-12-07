@@ -677,6 +677,9 @@ class AsyncYoutubeStreamer(AsyncStreamerInterface):
             if picked:
                 return picked, duration_of(cached)
 
+        if self.rate_limit_remaining() > 0:
+            return None, 0
+
         url = f"https://www.youtube.com/watch?v={track_id}"
         muxed_fallback: str | None = None
         muxed_duration = 0

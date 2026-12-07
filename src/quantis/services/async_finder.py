@@ -157,9 +157,9 @@ class AsyncYoutubeFinder(AsyncFinderInterface):
 
     @property
     def client(self):
-        if self._client is None:
-            self._client = Clients().get_youtube_client()
-        return self._client
+        if self._client is not None:
+            return self._client
+        return Clients().get_youtube_client()
 
     @property
     def executor(self) -> ThreadPoolExecutor:

@@ -95,9 +95,11 @@ class TrackDownload:
         """Последняя попытка оборвалась по сети; загрузка повторяется."""
         self._meta = asyncio.Event()
         self._changed = asyncio.Event()
+        self._version = 0
         self._wanted = 0
         self._task: asyncio.Task | None = None
         self._file = None
+        self._closed = False
 
     # ------------------------------------------------------------ состояние
 
@@ -106,20 +108,25 @@ class TrackDownload:
         return self._meta.is_set()
 
     @property
+    def closed(self) -> bool:
+        return self._closed or self._file is None
+
+    @property
     def alive(self) -> bool:
         """Из кэша ещё можно играть: файл не сломан и загрузку не бросили."""
-        return not self.failed and self._task is not None
+        return not self.failed and not self._closed and self._task is not None
 
     @property
     def waiting_for_network(self) -> bool:
         return self.offline and not self.finished and not self.failed
 
     def start(self) -> None:
-        if self._task is None:
+        if self._task is None and not self._closed:
             self._file = open(self.path, "w+b")  # noqa: SIM115 — живёт с загрузкой
             self._task = asyncio.get_running_loop().create_task(self._run())
 
     async def close(self) -> None:
+        self._closed = True
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -164,16 +171,24 @@ class TrackDownload:
             return False
         return self.has_meta
 
-    async def wait_change(self, seconds: float) -> None:
+    async def wait_change(
+        self, seconds: float, *, after_version: int | None = None
+    ) -> None:
         """Ждёт новых байт или смены состояния (не дольше ``seconds``)."""
-        self._changed.clear()
+        if after_version is not None and self._version != after_version:
+            return
+        event = self._changed
         try:
-            await asyncio.wait_for(self._changed.wait(), seconds)
+            await asyncio.wait_for(event.wait(), seconds)
         except TimeoutError:
             pass
 
     def _notify(self) -> None:
-        self._changed.set()
+        # Замена Event будит всех ожидающих (и читателей, и _run) без гонки clear().
+        self._version += 1
+        previous = self._changed
+        self._changed = asyncio.Event()
+        previous.set()
 
     # ------------------------------------------------------------ загрузка
 
@@ -182,11 +197,16 @@ class TrackDownload:
         http_errors = 0
         force_url = False
         try:
-            while not self.finished:
+            while not self.finished and not self._closed:
                 if self.total is not None and self.done >= self.total:
                     break
-                while self.done - self._wanted > self._ahead:
-                    await self.wait_change(30.0)
+                while self.done - self._wanted > self._ahead and not self._closed:
+                    ver = self._version
+                    if self.done - self._wanted <= self._ahead:
+                        break
+                    await self.wait_change(30.0, after_version=ver)
+                if self._closed:
+                    break
                 url = await self._safe_url(force_url)
                 force_url = False
                 if not url:

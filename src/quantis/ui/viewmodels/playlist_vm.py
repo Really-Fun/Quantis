@@ -223,12 +223,29 @@ class PlaylistViewModel(BaseViewModel):
             return
         await self._start_playlist(playlist, start_index=start_index)
 
+    def _invoke_main(self, fn) -> None:  # type: ignore[no-untyped-def]
+        if self._bridge is not None:
+            self._bridge.invoke_main(fn)
+        else:
+            fn()
+
     async def play_shuffled(self) -> None:
         playlist = self._playlist
         if playlist is None:
             return
-        self.set_sort_order("shuffled")
-        await self._start_playlist(playlist, start_index=0)
+        shuffled = list(self._original_tracks)
+        random.shuffle(shuffled)
+
+        def apply_order() -> None:
+            if self._playlist is not playlist:
+                return
+            self._sort_order = "shuffled"
+            self._model.set_tracks(shuffled)
+            self.order_changed.emit()
+            self.playlist_changed.emit()
+
+        self._invoke_main(apply_order)
+        await self._start_playlist(playlist, start_index=0, tracks=shuffled)
 
     async def play_at(self, index: int) -> None:
         playlist = self._playlist
@@ -256,15 +273,30 @@ class PlaylistViewModel(BaseViewModel):
             else:
                 return False
         except Exception as exc:
-            self.emit_error(str(exc))
+            message = str(exc)
+            self._invoke_main(lambda: self.emit_error(message))
             return False
-        self._model.remove_track(index)
-        self._original_tracks = [
-            item for item in self._original_tracks if item != track
-        ]
-        self._drop_from_playing_queue(track)
-        self.playlist_changed.emit()
-        self.tracks_mutated.emit()
+
+        def apply_remove() -> None:
+            if self._playlist is not playlist:
+                return
+            all_tracks = self._model.all_tracks()
+            row = index
+            if not (0 <= row < len(all_tracks) and all_tracks[row] == track):
+                try:
+                    row = all_tracks.index(track)
+                except ValueError:
+                    row = -1
+            if row >= 0:
+                self._model.remove_track(row)
+            self._original_tracks = [
+                item for item in self._original_tracks if item != track
+            ]
+            self._drop_from_playing_queue(track)
+            self.playlist_changed.emit()
+            self.tracks_mutated.emit()
+
+        self._invoke_main(apply_remove)
         return True
 
     def _drop_from_playing_queue(self, track: Track) -> None:
@@ -278,8 +310,14 @@ class PlaylistViewModel(BaseViewModel):
             return
         current.tracks.remove(track)
 
-    async def _start_playlist(self, playlist: Playlist, *, start_index: int) -> None:
-        tracks = list(self._model.all_tracks())
+    async def _start_playlist(
+        self,
+        playlist: Playlist,
+        *,
+        start_index: int,
+        tracks: list[Track] | None = None,
+    ) -> None:
+        tracks = list(tracks) if tracks is not None else list(self._model.all_tracks())
         if not tracks:
             return
         index = max(0, min(start_index, len(tracks) - 1))

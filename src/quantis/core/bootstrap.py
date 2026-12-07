@@ -115,8 +115,6 @@ def wire_player_events(
     player.on_track_finished(event_bus.track_finished.emit)
 
     def schedule_auto_next() -> None:
-        if playback.playlist_manager.current_playlist is None:
-            return
         bridge.schedule(playback.handle_track_finished())
 
     def schedule_next() -> None:

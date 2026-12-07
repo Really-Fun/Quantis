@@ -131,6 +131,7 @@ class MiniPlayer(QWidget):
         self._track: Track | None = None
         self._thumb = QPixmap()
         self._backdrop = QImage()
+        self._cover_dirty = False
         self._playing = False
         self._duration = 0
         self._position = 0
@@ -186,19 +187,29 @@ class MiniPlayer(QWidget):
     def sync(self) -> None:
         """Подтянуть текущий трек и состояние плеера (перед показом)."""
         self._vm.sync_from_player()
+        if self._cover_dirty or (self._track is not None and self._thumb.isNull()):
+            self._load_cover()
+            self.update()
 
     def _on_track(self, track: Track) -> None:
         self._track = track
         self._position, self._position_at = 0, monotonic()
+        if not self.isVisible():
+            self._cover_dirty = True
+            return
         self._load_cover()
         self.update()
 
     def _on_cover_ready(self, path: str) -> None:
         if self._track is not None and is_track_cover(self._track, path):
+            if not self.isVisible():
+                self._cover_dirty = True
+                return
             self._load_cover()
             self.update()
 
     def _load_cover(self) -> None:
+        self._cover_dirty = False
         self._thumb, self._backdrop = QPixmap(), QImage()
         if self._track is None:
             return
@@ -220,6 +231,8 @@ class MiniPlayer(QWidget):
         hint = "Пауза" if playing else "Играть"
         self._play.setToolTip(hint)
         self._play.setAccessibleName(hint)
+        if self._cover_dirty:
+            self._load_cover()
         self._sync_timer()
 
     def _on_position(self, position_ms: int) -> None:
@@ -275,6 +288,8 @@ class MiniPlayer(QWidget):
             if screen is not None:
                 area = screen.availableGeometry()
                 self.move(area.right() - WIDTH - 24, area.bottom() - HEIGHT - 24)
+        if self._cover_dirty:
+            self._load_cover()
         self._sync_timer()
 
     def hideEvent(self, event) -> None:  # type: ignore[no-untyped-def]

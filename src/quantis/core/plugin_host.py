@@ -40,6 +40,29 @@ class PluginHost:
             kind = "info"
         self.event_bus.notification_requested.emit(title, message, kind)
 
+    def _run_on_main(
+        self,
+        fn: Callable[[], None],
+        *,
+        require_bridge: bool = False,
+        caller: str = "",
+    ) -> None:
+        from PySide6.QtCore import QThread
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None and QThread.currentThread() != app.thread():
+            if self.async_bridge is None:
+                if require_bridge:
+                    raise RuntimeError(
+                        f"{caller} из фонового потока требует async_bridge"
+                    )
+                fn()
+                return
+            self.async_bridge.invoke_main(fn)
+            return
+        fn()
+
     def register_nav_item(
         self,
         item_id: str,
@@ -51,21 +74,26 @@ class PluginHost:
     ) -> None:
         from quantis.ui.ui_extensions import NavExtension, UiExtensionHost
 
-        UiExtensionHost.instance().register_nav_item(
-            NavExtension(
-                item_id=item_id,
-                tooltip=tooltip,
-                icon=icon,
-                page_id=page_id,
-                from_plugin=True,
-                on_click=on_click,
+        def do_register() -> None:
+            UiExtensionHost.instance().register_nav_item(
+                NavExtension(
+                    item_id=item_id,
+                    tooltip=tooltip,
+                    icon=icon,
+                    page_id=page_id,
+                    from_plugin=True,
+                    on_click=on_click,
+                )
             )
-        )
+
+        self._run_on_main(do_register)
 
     def unregister_nav_item(self, item_id: str) -> None:
         from quantis.ui.ui_extensions import UiExtensionHost
 
-        UiExtensionHost.instance().unregister_nav_item(item_id)
+        self._run_on_main(
+            lambda: UiExtensionHost.instance().unregister_nav_item(item_id)
+        )
 
     def register_player_action(
         self,
@@ -77,20 +105,25 @@ class PluginHost:
     ) -> None:
         from quantis.ui.ui_extensions import PlayerActionExtension, UiExtensionHost
 
-        UiExtensionHost.instance().register_player_action(
-            PlayerActionExtension(
-                action_id=action_id,
-                tooltip=tooltip,
-                icon=icon,
-                callback=callback,
-                from_plugin=True,
+        def do_register() -> None:
+            UiExtensionHost.instance().register_player_action(
+                PlayerActionExtension(
+                    action_id=action_id,
+                    tooltip=tooltip,
+                    icon=icon,
+                    callback=callback,
+                    from_plugin=True,
+                )
             )
-        )
+
+        self._run_on_main(do_register)
 
     def unregister_player_action(self, action_id: str) -> None:
         from quantis.ui.ui_extensions import UiExtensionHost
 
-        UiExtensionHost.instance().unregister_player_action(action_id)
+        self._run_on_main(
+            lambda: UiExtensionHost.instance().unregister_player_action(action_id)
+        )
 
     def register_track_action(
         self,
@@ -101,19 +134,24 @@ class PluginHost:
         """Пункт в контекстном меню любого трека. Колбэки вызываются в UI-потоке."""
         from quantis.ui.ui_extensions import TrackActionExtension, UiExtensionHost
 
-        UiExtensionHost.instance().register_track_action(
-            TrackActionExtension(
-                action_id=action_id,
-                label=label,
-                callback=callback,
-                from_plugin=True,
+        def do_register() -> None:
+            UiExtensionHost.instance().register_track_action(
+                TrackActionExtension(
+                    action_id=action_id,
+                    label=label,
+                    callback=callback,
+                    from_plugin=True,
+                )
             )
-        )
+
+        self._run_on_main(do_register)
 
     def unregister_track_action(self, action_id: str) -> None:
         from quantis.ui.ui_extensions import UiExtensionHost
 
-        UiExtensionHost.instance().unregister_track_action(action_id)
+        self._run_on_main(
+            lambda: UiExtensionHost.instance().unregister_track_action(action_id)
+        )
 
     def register_page(
         self,
@@ -125,8 +163,7 @@ class PluginHost:
         icon: QIcon | None = None,
     ) -> None:
         """Регистрирует страницу плагина. Создавать widget нужно в UI-потоке."""
-        from PySide6.QtCore import Qt, QThread
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
 
         from quantis.ui.ui_extensions import PageExtension, UiExtensionHost
 
@@ -143,35 +180,16 @@ class PluginHost:
                 )
             )
 
-        app = QApplication.instance()
-        if app is not None and QThread.currentThread() != app.thread():
-            if self.async_bridge is None:
-                raise RuntimeError(
-                    "register_page из фонового потока требует async_bridge"
-                )
-            self.async_bridge.invoke_main(do_register)
-            return
-        do_register()
+        self._run_on_main(do_register, require_bridge=True, caller="register_page")
 
     def unregister_page(self, page_id: str) -> None:
-        from PySide6.QtCore import QThread
-        from PySide6.QtWidgets import QApplication
-
         from quantis.ui.ui_extensions import UiExtensionHost
 
         def do_unregister() -> None:
-            self.unregister_nav_item(page_id)
+            UiExtensionHost.instance().unregister_nav_item(page_id)
             UiExtensionHost.instance().unregister_page(page_id)
 
-        app = QApplication.instance()
-        if (
-            app is not None
-            and QThread.currentThread() != app.thread()
-            and self.async_bridge is not None
-        ):
-            self.async_bridge.invoke_main(do_unregister)
-            return
-        do_unregister()
+        self._run_on_main(do_unregister)
 
     def register_background_layer(
         self,
@@ -181,8 +199,7 @@ class PluginHost:
         z_order: int = 0,
     ) -> None:
         """Слой между обоями и интерфейсом. Создавать widget нужно в UI-потоке."""
-        from PySide6.QtCore import Qt, QThread
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
 
         from quantis.ui.ui_extensions import BackgroundLayerExtension, UiExtensionHost
 
@@ -198,31 +215,15 @@ class PluginHost:
                 )
             )
 
-        app = QApplication.instance()
-        if app is not None and QThread.currentThread() != app.thread():
-            if self.async_bridge is None:
-                raise RuntimeError(
-                    "register_background_layer из фонового потока требует async_bridge"
-                )
-            self.async_bridge.invoke_main(do_register)
-            return
-        do_register()
+        self._run_on_main(
+            do_register,
+            require_bridge=True,
+            caller="register_background_layer",
+        )
 
     def unregister_background_layer(self, layer_id: str) -> None:
-        from PySide6.QtCore import QThread
-        from PySide6.QtWidgets import QApplication
-
         from quantis.ui.ui_extensions import UiExtensionHost
 
-        def do_unregister() -> None:
-            UiExtensionHost.instance().unregister_background_layer(layer_id)
-
-        app = QApplication.instance()
-        if (
-            app is not None
-            and QThread.currentThread() != app.thread()
-            and self.async_bridge is not None
-        ):
-            self.async_bridge.invoke_main(do_unregister)
-            return
-        do_unregister()
+        self._run_on_main(
+            lambda: UiExtensionHost.instance().unregister_background_layer(layer_id)
+        )

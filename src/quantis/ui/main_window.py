@@ -911,6 +911,7 @@ class QuantisMainWindow(QMainWindow):
             widget = self._stack.widget(last)
             self._stack.removeWidget(widget)
             if widget is not None:
+                widget.hide()
                 widget.setParent(None)
 
         for page_id in list(self._plugin_page_ids):
@@ -1121,7 +1122,8 @@ class QuantisMainWindow(QMainWindow):
         self._update_palette_from_track(track)
 
     def _update_palette_from_track(self, track) -> None:
-        if self._eco.active:
+        mini_visible = self._mini_player is not None and self._mini_player.isVisible()
+        if self._eco.active and not mini_visible:
             self._palette_stale = True
             return
         self._palette_stale = False
@@ -1230,13 +1232,25 @@ class QuantisMainWindow(QMainWindow):
         self._bridge.invoke_main(apply)
 
     async def _reload_open_user_playlist(self, name: str) -> None:
+        from quantis.models import UserPlaylist
         from quantis.services.user_playlists import UserPlaylistsService
 
         playlists = await UserPlaylistsService().load_all(include_empty=True)
         match = next((p for p in playlists if p.name == name), None)
-        if match is not None:
+        if match is None:
+            return
+
+        def apply() -> None:
+            if (
+                self._playlist_page is None
+                or not isinstance(self._playlist_vm.playlist, UserPlaylist)
+                or self._playlist_vm.playlist.name != name
+            ):
+                return
             self._playlist_vm.set_playlist(match)
             self._header.set_page(match.name, f"{len(match)} треков")
+
+        self._bridge.invoke_main(apply)
 
     def _on_eco_pref_changed(self) -> None:
         self._eco.set_pref_enabled(self._ui_prefs.background_eco_enabled)
@@ -1405,6 +1419,8 @@ class QuantisMainWindow(QMainWindow):
         self._mini_player.sync()
         self._mini_player.show()
         self._mini_player.raise_()
+        if getattr(self, "_palette_stale", False):
+            self._update_palette_from_track(self._bundle.playback.current_track)
         self.hide()
         self._refresh_eco_state()
 

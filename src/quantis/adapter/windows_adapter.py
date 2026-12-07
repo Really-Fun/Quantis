@@ -34,12 +34,21 @@ class WindowsSMTCAdapter:
         self.smtc.add_button_pressed(self._on_button_pressed)
 
         event_bus.subscribe("track_changed", self._on_track_changed)
+        event_bus.subscribe("playback_paused", self._on_paused)
+        event_bus.subscribe("playback_resumed", self._on_resumed)
+        event_bus.subscribe("track_finished", self._on_paused)
 
     def _on_track_changed(self, track: Track = None, **kwargs) -> None:
         title = getattr(track, "title", "Unknown Title")
         artist = getattr(track, "author", "Unknown Artist")
 
         self.update_metadata(title, artist)
+        self.update_playback_status(True)
+
+    def _on_paused(self, *args, **kwargs) -> None:
+        self.update_playback_status(False)
+
+    def _on_resumed(self, *args, **kwargs) -> None:
         self.update_playback_status(True)
 
     def update_metadata(self, title: str, artist: str) -> None:

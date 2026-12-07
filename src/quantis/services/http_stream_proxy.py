@@ -12,6 +12,7 @@ CDN переподключается прокси.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -112,6 +113,8 @@ class LocalHttpStreamProxy:
         self._video_mounts = 0
         self._listen_cache = listen_cache
         self._downloads: dict[str, TrackDownload] = {}
+        self._start_lock = asyncio.Lock()
+        self._download_lock = asyncio.Lock()
         if listen_cache:
             clear_stale_files()
 
@@ -125,14 +128,18 @@ class LocalHttpStreamProxy:
     async def ensure_started(self) -> None:
         if self._runner is not None:
             return
-        app = web.Application()
-        app.router.add_get("/{key:.+}", self._handle)
-        self._runner = web.AppRunner(app, shutdown_timeout=self._shutdown_timeout)
-        await self._runner.setup()
-        site = web.TCPSite(self._runner, "127.0.0.1", 0)
-        await site.start()
-        self._port = int(self._runner.addresses[0][1])
-        logger.info("HTTP stream proxy: 127.0.0.1:%s", self._port)
+        async with self._start_lock:
+            if self._runner is not None:
+                return
+            app = web.Application()
+            app.router.add_get("/{key:.+}", self._handle)
+            runner = web.AppRunner(app, shutdown_timeout=self._shutdown_timeout)
+            await runner.setup()
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            self._port = int(runner.addresses[0][1])
+            self._runner = runner
+            logger.info("HTTP stream proxy: 127.0.0.1:%s", self._port)
 
     async def mount(self, track: Track, url: str, *, cache: bool = True) -> str:
         """``cache=False`` — фрагмент (итоги года): кэш играющего не трогаем."""
@@ -157,26 +164,27 @@ class LocalHttpStreamProxy:
         return download is not None and download.waiting_for_network
 
     async def _start_download(self, key: str, track: Track) -> None:
-        current = self._downloads.get(key)
-        if current is not None and current.alive:
-            return  # восстановление того же трека — кэш уже качается
-        # Слушают другой трек — прошлый файл больше не нужен.
-        for old_key in list(self._downloads):
-            await self._downloads.pop(old_key).close()
+        async with self._download_lock:
+            current = self._downloads.get(key)
+            if current is not None and current.alive:
+                return  # восстановление того же трека — кэш уже качается
+            # Слушают другой трек — прошлый файл больше не нужен.
+            for old_key in list(self._downloads):
+                await self._downloads.pop(old_key).close()
 
-        async def url_source(force: bool) -> str | None:
-            if self._tracks.get(key) is not track:
-                return None
-            return await self._upstream_url(key, track, force=force)
+            async def url_source(force: bool) -> str | None:
+                if self._tracks.get(key) is not track:
+                    return None
+                return await self._upstream_url(key, track, force=force)
 
-        def chunk_for(url: str) -> int | None:
-            return _GOOGLEVIDEO_CHUNK_BYTES if _chunked_upstream(url) else None
+            def chunk_for(url: str) -> int | None:
+                return _GOOGLEVIDEO_CHUNK_BYTES if _chunked_upstream(url) else None
 
-        download = TrackDownload(
-            key, url_source, self._ensure_client, chunk_for=chunk_for
-        )
-        self._downloads[key] = download
-        download.start()
+            download = TrackDownload(
+                key, url_source, self._ensure_client, chunk_for=chunk_for
+            )
+            self._downloads[key] = download
+            download.start()
 
     async def mount_video(self, track: Track, url: str, refresh: UrlRefresher) -> str:
         """Видео-фон через прокси: googlevideo отдаёт его кусками, без урезания."""
@@ -424,7 +432,13 @@ class LocalHttpStreamProxy:
     @staticmethod
     async def _cache_serves(download: TrackDownload, start: int) -> bool:
         """Отдать запрос из файла, а не с CDN."""
-        if not download.alive or not await download.wait_meta(_CACHE_META_WAIT_SEC):
+        if (
+            download.closed
+            or not download.alive
+            or not await download.wait_meta(_CACHE_META_WAIT_SEC)
+        ):
+            return False
+        if download.closed:
             return False
         if download.failed:  # пока ждали заголовки, CDN отказал
             return start < download.done

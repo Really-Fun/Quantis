@@ -275,7 +275,9 @@ class SearchPage(QWidget):
         if self._query.text() != text:
             self._query.setText(text)  # textChanged → поиск с задержкой
         if submit and text.strip():
-            self._trigger_search()
+            if self._advanced_toggle.isChecked():
+                self._advanced_toggle.setChecked(False)
+            self._vm.search_now()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

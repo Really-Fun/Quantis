@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from quantis.player.volume import output_percent
 
@@ -85,11 +85,12 @@ class VlcMediaEngine:
         self._last_time_ms = 0
         self._buffering = False
 
-        self._bridge.playing.connect(lambda: self._fire(self._playing_cbs))
-        self._bridge.paused.connect(lambda: self._fire(self._paused_cbs))
-        self._bridge.stopped.connect(lambda: self._fire(self._stopped_cbs))
-        self._bridge.ended.connect(lambda: self._fire(self._ended_cbs))
-        self._bridge.errored.connect(lambda msg: self._fire_error(msg))
+        queued = Qt.ConnectionType.QueuedConnection
+        self._bridge.playing.connect(self._handle_playing, queued)
+        self._bridge.paused.connect(self._handle_paused, queued)
+        self._bridge.stopped.connect(self._handle_stopped, queued)
+        self._bridge.ended.connect(self._finish_ended, queued)
+        self._bridge.errored.connect(self._fire_error, queued)
 
         em = self._player.event_manager()
         em.event_attach(vlc.EventType.MediaPlayerPlaying, self._on_vlc_playing)
@@ -111,26 +112,33 @@ class VlcMediaEngine:
         for callback in self._error_cbs:
             callback(message)
 
-    def _emit(self, signal) -> None:
-        # libVLC вызывает из своего потока — в Qt через queued signal.
-        QTimer.singleShot(0, signal.emit)
+    def _handle_playing(self) -> None:
+        self._fire(self._playing_cbs)
+        self._apply_pending_seek()
+
+    def _handle_paused(self) -> None:
+        self._fire(self._paused_cbs)
+
+    def _handle_stopped(self) -> None:
+        self._fire(self._stopped_cbs)
 
     def _on_vlc_playing(self, _event) -> None:
-        self._emit(self._bridge.playing)
-        QTimer.singleShot(0, self._apply_pending_seek)
+        # libVLC вызывает колбэк из своего C-потока; Qt Signal с QueuedConnection
+        # потокобезопасно доставит событие в главный поток Qt.
+        self._bridge.playing.emit()
 
     def _on_vlc_paused(self, _event) -> None:
-        self._emit(self._bridge.paused)
+        self._bridge.paused.emit()
 
     def _on_vlc_stopped(self, _event) -> None:
-        self._emit(self._bridge.stopped)
+        self._bridge.stopped.emit()
 
     def _on_vlc_ended(self, _event) -> None:
-        # libVLC из EndReached нельзя трогать; stop() обязателен, иначе
-        # следующий play() нового URL молча не стартует.
-        QTimer.singleShot(0, self._finish_ended)
+        # libVLC из EndReached нельзя трогать; stop() выполнится в главном потоке Qt.
+        self._bridge.ended.emit()
 
     def _finish_ended(self) -> None:
+        self._pending_seek_ms = 0
         try:
             self._player.stop()
         except Exception:
@@ -138,7 +146,7 @@ class VlcMediaEngine:
         self._fire(self._ended_cbs)
 
     def _on_vlc_error(self, _event) -> None:
-        QTimer.singleShot(0, lambda: self._bridge.errored.emit("VLC playback error"))
+        self._bridge.errored.emit("VLC playback error")
 
     def _on_vlc_buffering(self, event) -> None:
         try:
@@ -160,7 +168,13 @@ class VlcMediaEngine:
         if not source.startswith(("http://", "https://", "file:")):
             path = str(Path(source).resolve())
         media = self._instance.media_new(path)
-        self._player.set_media(media)
+        try:
+            self._player.set_media(media)
+        finally:
+            try:
+                media.release()
+            except Exception:
+                logger.debug("VLC media.release failed", exc_info=True)
         self._apply_output_volume()
         if self._player.play() == -1:
             self._bridge.errored.emit(f"VLC не смог открыть: {source}")
@@ -177,7 +191,24 @@ class VlcMediaEngine:
 
     def stop_media(self) -> None:
         self._pending_seek_ms = 0
+        self._last_time_ms = 0
+        self._buffering = False
         self._player.stop()
+
+    def close(self) -> None:
+        """Освобождает нативные ресурсы libVLC."""
+        try:
+            self._player.stop()
+        except Exception:
+            pass
+        try:
+            self._player.release()
+        except Exception:
+            pass
+        try:
+            self._instance.release()
+        except Exception:
+            pass
 
     def is_playing(self) -> bool:
         return bool(self._player.is_playing())
@@ -193,16 +224,19 @@ class VlcMediaEngine:
         return self._last_time_ms
 
     def set_position_ms(self, ms: int) -> None:
-        self._player.set_time(max(0, int(ms)))
+        target = max(0, int(ms))
+        self._pending_seek_ms = 0
+        self._last_time_ms = target
+        self._player.set_time(target)
 
     def request_seek(self, ms: int) -> None:
         self._pending_seek_ms = max(0, int(ms))
         self._schedule_pending_seek()
 
     def _schedule_pending_seek(self) -> None:
-        QTimer.singleShot(0, self._apply_pending_seek)
-        QTimer.singleShot(250, self._apply_pending_seek)
-        QTimer.singleShot(800, self._apply_pending_seek)
+        QTimer.singleShot(0, self._bridge, self._apply_pending_seek)
+        QTimer.singleShot(250, self._bridge, self._apply_pending_seek)
+        QTimer.singleShot(800, self._bridge, self._apply_pending_seek)
 
     def _apply_pending_seek(self) -> None:
         ms = self._pending_seek_ms

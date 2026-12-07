@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from time import monotonic, time
+from typing import Any
 
 from quantis.database import sync_history
 from quantis.database.sync_history import (
@@ -163,7 +164,7 @@ class TrackHistoryService:
     async def get_recent_stats(self) -> RecentStats:
         return await asyncio.to_thread(fetch_recent_stats)
 
-    async def build_tracks(self, entries: list[dict]) -> list[Track]:
+    async def build_tracks(self, entries: list[dict[str, Any]]) -> list[Track]:
         if not entries:
             return []
         return await asyncio.to_thread(

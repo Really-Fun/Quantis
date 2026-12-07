@@ -571,9 +571,21 @@ class DynamicWallpaperController(QObject):
         track_key = _track_key(track)
         self._video_armed = False
         self._pending_track_key = track_key
-        self._stop_sync()
-        self._backdrop.follow_media_player(host)
-        self._shown_key = track_key
+
+        def apply() -> None:
+            if self._pending_track_key != track_key:
+                return
+            self._stop_sync()
+            self._backdrop.follow_media_player(host)
+            self._shown_key = track_key
+
+        from PySide6.QtCore import QCoreApplication, QThread
+
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() != app.thread():
+            self._bridge.invoke_main(apply)
+        else:
+            apply()
         logger.info("Динамические обои: кадры текущего потока, без второго URL")
         return True
 

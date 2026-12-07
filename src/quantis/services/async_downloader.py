@@ -380,10 +380,9 @@ class AsyncYandexDownloader(AsyncDownloaderInterface):
 
     @property
     def client(self):
-        if not self._client_ready:
-            self._client = Clients().get_yandex_client()
-            self._client_ready = True
-        return self._client
+        if self._client_ready or self._client is not None:
+            return self._client
+        return Clients().get_yandex_client()
 
     async def lookup_meta(self, track: Track | YandexTrack | YoutubeTrack):
         """Метаданные без скачивания; лимит 429 повторяется с паузами."""
@@ -967,6 +966,10 @@ class AsyncDownloader(AsyncDownloaderInterface):
         if listener not in self._listeners:
             self._listeners.append(listener)
 
+    def remove_listener(self, listener: "DownloadListener") -> None:
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+
     def _emit(self, method: str, *args) -> None:
         for listener in list(self._listeners):
             try:
@@ -1133,6 +1136,7 @@ class AsyncDownloader(AsyncDownloaderInterface):
                 return False
             await self.tag_and_rename(audio.path, audio.meta, track)
         except asyncio.CancelledError:
+            self._notify_finished(track, False)
             raise
         except Exception:
             self._notify_finished(track, False)

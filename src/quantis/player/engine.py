@@ -109,6 +109,7 @@ class QtMediaEngine:
         return max(0, int(self._player.position()))
 
     def set_position_ms(self, ms: int) -> None:
+        self._pending_seek_ms = 0
         self._player.setPosition(max(0, int(ms)))
 
     def request_seek(self, ms: int) -> None:
@@ -119,8 +120,14 @@ class QtMediaEngine:
         ms = self._pending_seek_ms
         if ms <= 0:
             return
-        duration = self.get_duration_ms()
         status = self._player.mediaStatus()
+        if status in (
+            QMediaPlayer.MediaStatus.EndOfMedia,
+            QMediaPlayer.MediaStatus.InvalidMedia,
+            QMediaPlayer.MediaStatus.NoMedia,
+        ):
+            return
+        duration = self.get_duration_ms()
         ready = status in (
             QMediaPlayer.MediaStatus.LoadedMedia,
             QMediaPlayer.MediaStatus.BufferingMedia,
@@ -132,9 +139,15 @@ class QtMediaEngine:
         if duration > 400:
             target = min(ms, duration - 400)
         self._player.setPosition(target)
-        position = self.get_position_ms()
-        if duration > 0 and abs(position - target) <= 1500:
+        # QMediaPlayer.setPosition() асинхронен, поэтому position() сразу после вызова
+        # ещё может возвращать старое значение; если медиа готово/известна длительность,
+        # не повторяем seek бесконечно и не откатываем воспроизведение назад.
+        if duration > 0 or (ready and self._player.isSeekable()):
             self._pending_seek_ms = 0
+        else:
+            position = self.get_position_ms()
+            if abs(position - target) <= 1500:
+                self._pending_seek_ms = 0
 
     def _on_duration_changed(self, _duration: int) -> None:
         self._apply_pending_seek()
@@ -201,19 +214,25 @@ class QtMediaEngine:
             callback(buffer)
 
     def _on_media_status(self, status: QMediaPlayer.MediaStatus) -> None:
-        self._apply_pending_seek()
-        if status != QMediaPlayer.MediaStatus.EndOfMedia:
+        if status == QMediaPlayer.MediaStatus.EndOfMedia:
+            self._pending_seek_ms = 0
+            duration = self.get_duration_ms()
+            position = self.get_position_ms()
+            if duration > 1000 and position < duration - 1000:
+                logger.warning(
+                    "Поток оборвался рано (%sms из %sms)",
+                    position,
+                    duration,
+                )
+            for callback in self._ended_cbs:
+                callback()
             return
-        duration = self.get_duration_ms()
-        position = self.get_position_ms()
-        if duration > 1000 and position < duration - 1000:
-            logger.warning(
-                "Поток оборвался рано (%sms из %sms)",
-                position,
-                duration,
-            )
-        for callback in self._ended_cbs:
-            callback()
+        if status in (
+            QMediaPlayer.MediaStatus.LoadedMedia,
+            QMediaPlayer.MediaStatus.BufferingMedia,
+            QMediaPlayer.MediaStatus.BufferedMedia,
+        ):
+            self._apply_pending_seek()
 
     def _on_playback_state(self, state: QMediaPlayer.PlaybackState) -> None:
         if state == QMediaPlayer.PlaybackState.PlayingState:

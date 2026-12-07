@@ -132,6 +132,8 @@ class PlayerBar(QFrame):
         self._track_liked = False
         self._cinematic = False
         self._downloading: set[Track] = set()
+        self._download_listener: _PlayerBarDownloadListener | None = None
+        self._alive = True
 
         self.setObjectName("playerDock")
         self.setFixedHeight(88)
@@ -445,6 +447,30 @@ class PlayerBar(QFrame):
         )
         LivePalette.instance().palette_changed.connect(self._on_palette)
         self._extensions.player_actions_changed.connect(self._rebuild_plugin_actions)
+        self._attach_download_listener()
+        self.destroyed.connect(self._detach_download_listener)
+
+    def _attach_download_listener(self) -> None:
+        if self._music is None:
+            return
+        downloader = getattr(self._music, "downloader", None)
+        add_listener = getattr(downloader, "add_listener", None)
+        if not callable(add_listener):
+            return
+        listener = _PlayerBarDownloadListener(self)
+        add_listener(listener)
+        self._download_listener = listener
+
+    def _detach_download_listener(self) -> None:
+        self._alive = False
+        listener = self._download_listener
+        self._download_listener = None
+        if listener is None or self._music is None:
+            return
+        downloader = getattr(self._music, "downloader", None)
+        remove_listener = getattr(downloader, "remove_listener", None)
+        if callable(remove_listener):
+            remove_listener(listener)
 
     def _restore_state(self) -> None:
         saved_volume = UiPreferences().volume
@@ -461,9 +487,7 @@ class PlayerBar(QFrame):
         self._author.setText(track.author)
         self._author.setVisible(bool(track.author))
         self._apply_cover(track)
-        self._download_btn.setEnabled(
-            not track.downloaded and track not in self._downloading
-        )
+        self._sync_download_button()
         self._playlist_btn.setEnabled(True)
         if self._bridge is None or self._music is None:
             self._set_liked_ui(False)
@@ -581,11 +605,50 @@ class PlayerBar(QFrame):
             return
         show_add_to_playlist_menu(track, bridge=self._bridge, parent=self)
 
+    def _is_track_downloading(self, track: Track) -> bool:
+        if track in self._downloading:
+            return True
+        if self._music is None:
+            return False
+        downloader = getattr(self._music, "downloader", None)
+        checker = getattr(downloader, "is_downloading", None)
+        if callable(checker):
+            try:
+                return bool(checker(str(track.source), str(track.track_id)))
+            except Exception:
+                return False
+        return False
+
+    def _sync_download_button(self) -> None:
+        track = self._current_track
+        if track is None:
+            self._download_btn.setEnabled(False)
+            return
+        self._download_btn.setEnabled(
+            not track.downloaded and not self._is_track_downloading(track)
+        )
+
+    def _on_external_download_started(self, track: Track) -> None:
+        if not self._alive:
+            return
+        self._downloading.add(track)
+        if track == self._current_track:
+            self._download_btn.setEnabled(False)
+
+    def _on_external_download_finished(self, track: Track, ok: bool) -> None:
+        if not self._alive:
+            return
+        self._downloading.discard(track)
+        if ok and track == self._current_track and self._current_track is not None:
+            self._current_track.downloaded = True
+        if track == self._current_track:
+            self._sync_download_button()
+
     def _on_download_clicked(self) -> None:
         track = self._current_track
         if track is None or self._bridge is None or self._music is None:
             return
-        if track.downloaded or track in self._downloading:
+        if track.downloaded or self._is_track_downloading(track):
             return
         self._downloading.add(track)
         self._download_btn.setEnabled(False)
@@ -603,8 +666,12 @@ class PlayerBar(QFrame):
             self._bridge.invoke_main(lambda: self._on_download_finished(track, ok))
 
     def _on_download_finished(self, track: Track, ok: bool) -> None:
+        if not self._alive:
+            return
         self._downloading.discard(track)
         if track == self._current_track:  # пока качали, трек могли сменить
+            if ok and self._current_track is not None:
+                self._current_track.downloaded = True
             self._download_btn.setEnabled(not ok)  # после ошибки — повторить
 
     # --------------------------------------------------- painting and theme
@@ -687,3 +754,35 @@ class PlayerBar(QFrame):
         style.unpolish(widget)
         style.polish(widget)
         widget.update()
+
+
+class _PlayerBarDownloadListener:
+    """Синхронизирует кнопку скачивания в PlayerBar со скачиваниями с других страниц."""
+
+    def __init__(self, bar: PlayerBar) -> None:
+        import weakref
+
+        self._bar = weakref.ref(bar)
+
+    def download_started(self, track: Track) -> None:
+        bar = self._bar()
+        if bar is None or not bar._alive:
+            return
+        if bar._bridge is not None:
+            bar._bridge.invoke_main(lambda: bar._on_external_download_started(track))
+        else:
+            bar._on_external_download_started(track)
+
+    def download_progress(self, track: Track, fraction: float | None) -> None:
+        _ = (track, fraction)
+
+    def download_finished(self, track: Track, ok: bool) -> None:
+        bar = self._bar()
+        if bar is None or not bar._alive:
+            return
+        if bar._bridge is not None:
+            bar._bridge.invoke_main(
+                lambda: bar._on_external_download_finished(track, ok)
+            )
+        else:
+            bar._on_external_download_finished(track, ok)

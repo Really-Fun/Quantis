@@ -9,7 +9,7 @@ from mpris_server.adapters import MprisAdapter
 from mpris_server.base import MAX_RATE, MIN_RATE, PlayState
 from mpris_server.events import EventAdapter
 from mpris_server.mpris.metadata import MetadataEntries
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QCoreApplication, QTimer
 
 
 class QuantisAppAdapter(MprisAdapter):
@@ -29,6 +29,8 @@ class QuantisAppAdapter(MprisAdapter):
 
         event_bus.track_changed.connect(self._on_track_changed)
         event_bus.track_finished.connect(self._on_track_finished)
+        event_bus.playback_paused.connect(self._on_playback_state)
+        event_bus.playback_resumed.connect(self._on_playback_state)
 
     def set_event_handler(self, handler) -> None:
         """Устанавливает обработчик событий для обновления метаданных по D-Bus.
@@ -192,7 +194,7 @@ class QuantisAppAdapter(MprisAdapter):
 
     def get_desktop_entry(self) -> str:
         """Возвращает имя desktop-файла приложения."""
-        return "neonmusic"
+        return "quantis"
 
     def get_active_playlist(self) -> tuple:
         """Возвращает данные активного плейлиста."""
@@ -214,7 +216,11 @@ class QuantisAppAdapter(MprisAdapter):
         Args:
             fn: Функция для выполнения.
         """
-        QTimer.singleShot(0, fn)
+        app = QCoreApplication.instance()
+        if app is not None:
+            QTimer.singleShot(0, app, fn)
+        else:
+            fn()
 
     def play(self) -> None:
         """Возобновляет воспроизведение."""
@@ -240,19 +246,46 @@ class QuantisAppAdapter(MprisAdapter):
         """Переключает на предыдущий трек."""
         self._on_main_thread(self.player.previous)
 
+    def seek(self, time: int, track_id=None) -> None:
+        """Перемотать на относительное смещение в микросекундах."""
+        delta_ms = int(time) // 1000
+
+        def apply() -> None:
+            target = max(0, self.player.time + delta_ms)
+            duration = self.player.duration
+            if duration > 0:
+                target = min(target, duration)
+            self.player.time = target
+
+        self._on_main_thread(apply)
+
+    def set_position(self, track_id, position: int) -> None:
+        """Установить абсолютную позицию в микросекундах."""
+        pos_ms = max(0, int(position) // 1000)
+
+        def apply() -> None:
+            self.player.time = pos_ms
+
+        self._on_main_thread(apply)
+
     def _notify_update(self) -> None:
         """Уведомляет D-Bus об изменении трека или состояния."""
         if self._event_handler:
             self._event_handler.on_title()
             self._event_handler.on_playback()
 
-    def _on_track_changed(self, **kwargs) -> None:
+    def _on_track_changed(self, *args, **kwargs) -> None:
         """Обрабатывает событие смены трека."""
         self._notify_update()
 
-    def _on_track_finished(self, **kwargs) -> None:
+    def _on_track_finished(self, *args, **kwargs) -> None:
         """Обрабатывает событие завершения трека."""
         self._notify_update()
+
+    def _on_playback_state(self, *args, **kwargs) -> None:
+        """Обрабатывает паузу/возобновление для синхронизации статуса MPRIS."""
+        if self._event_handler:
+            self._event_handler.on_playback()
 
 
 class QuantisEventHandler(EventAdapter):

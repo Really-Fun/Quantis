@@ -290,8 +290,16 @@ class SearchViewModel(BaseViewModel):
                 return  # уведомление «Не удалось скачать» покажет окно
 
             def refresh() -> None:
-                model_index = self._model.index(index, 0)
-                self._model.dataChanged.emit(model_index, model_index, [])
+                all_tracks = self._model.all_tracks()
+                row = index
+                if not (0 <= row < len(all_tracks) and all_tracks[row] == track):
+                    try:
+                        row = all_tracks.index(track)
+                    except ValueError:
+                        row = -1
+                if row >= 0:
+                    model_index = self._model.index(row, 0)
+                    self._model.dataChanged.emit(model_index, model_index, [])
                 self.download_finished.emit()
 
             bridge.invoke_main(refresh)
@@ -316,16 +324,22 @@ class SearchViewModel(BaseViewModel):
         track_id = (track_id or "").strip()
         source = (source or "").strip().lower()
 
+        bridge = self._bridge
         if not url and not track_id:
-            self.status_message.emit("Укажите ссылку или ID трека.")
+            bridge.invoke_main(
+                lambda: self.status_message.emit("Укажите ссылку или ID трека.")
+            )
             return
 
-        bridge = self._bridge
-        self._debounce.stop()
         self._search_generation += 1
         generation = self._search_generation
-        self._inflight_searches += 1
-        bridge.invoke_main(lambda: self.set_loading(True))
+
+        def begin() -> None:
+            self._debounce.stop()
+            self._inflight_searches += 1
+            self.set_loading(True)
+
+        bridge.invoke_main(begin)
 
         try:
             logger.info(
