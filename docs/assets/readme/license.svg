@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="177" height="34" viewBox="0 -3 177 34">
+  <title>Лицензия GPL-3.0-only</title>
+  <rect x=".5" y=".5" width="176" height="27" rx="6" fill="#202022" stroke="#555556"/>
+  <path d="M96 1v26" stroke="#555556"/>
+  <g fill="none" stroke="#ff7044" stroke-width="1.8" stroke-linecap="round">
+    <circle cx="17" cy="14" r="8"/>
+    <path d="M14.4 11.6a3.6 3.6 0 1 1 0 4.8"/>
+  </g>
+  <g fill="#f3f0e7" font-family="Arial, sans-serif" font-size="12">
+    <text x="31" y="18.5" textLength="58" lengthAdjust="spacingAndGlyphs" font-weight="700">Лицензия</text>
+    <text x="136" y="18.5" textLength="67" lengthAdjust="spacingAndGlyphs" text-anchor="middle">GPL-3.0-only</text>
+  </g>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="137" height="34" viewBox="0 -3 137 34">
+  <title>PySide6 6.11.1+</title>
+  <rect x=".5" y=".5" width="136" height="27" rx="6" fill="#202022" stroke="#555556"/>
+  <path d="M86 1v26" stroke="#555556"/>
+  <path fill="#75db80" d="M8 9l4-4h18v14l-4 4H8z"/>
+  <g font-family="Arial, sans-serif" font-size="12" fill="#f3f0e7">
+    <text x="19" y="18" font-weight="700" fill="#151a16" text-anchor="middle">Qt</text>
+    <text x="36" y="18.5" textLength="46" lengthAdjust="spacingAndGlyphs" font-weight="700">PySide6</text>
+    <text x="111.5" y="18.5" textLength="43" lengthAdjust="spacingAndGlyphs" text-anchor="middle">6.11.1+</text>
+  </g>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="34" viewBox="0 -3 144 34">
+  <title>Python 3.13–3.14</title>
+  <rect x=".5" y=".5" width="143" height="27" rx="6" fill="#202022" stroke="#555556"/>
+  <path d="M78 1v26" stroke="#555556"/>
+  <g transform="translate(9 5)">
+    <path fill="#73b9ee" fill-rule="evenodd" d="M9 0C5 0 4.7 1 4.7 2.4V4h4.5v1H3C1 5 0 6.6 0 9.2S1.2 13 3 13h.8v-2C3.8 9.5 5 8.5 7 8.5h4c1.6 0 2.3-.9 2.3-2.1v-4C13.3.8 12.2 0 9 0ZM6.9 1.5a.85.85 0 1 0 0 1.7.85.85 0 0 0 0-1.7Z"/>
+    <path fill="#ffda59" fill-rule="evenodd" transform="rotate(180 9 9)" d="M9 0C5 0 4.7 1 4.7 2.4V4h4.5v1H3C1 5 0 6.6 0 9.2S1.2 13 3 13h.8v-2C3.8 9.5 5 8.5 7 8.5h4c1.6 0 2.3-.9 2.3-2.1v-4C13.3.8 12.2 0 9 0ZM6.9 1.5a.85.85 0 1 0 0 1.7.85.85 0 0 0 0-1.7Z"/>
+  </g>
+  <g fill="#f3f0e7" font-family="Arial, sans-serif" font-size="12">
+    <text x="33" y="18.5" textLength="41" lengthAdjust="spacingAndGlyphs" font-weight="700">Python</text>
+    <text x="111" y="18.5" textLength="54" lengthAdjust="spacingAndGlyphs" text-anchor="middle">3.13–3.14</text>
+  </g>
+</svg>

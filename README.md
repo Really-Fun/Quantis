@@ -3,19 +3,24 @@
 </h1>
 
 <p align="center">
-  <strong>Quantis — плеер с открытым кодом</strong><br>
-  Собери в одном плейлисте оригинал из Яндекс Музыки, лайв с YouTube и ремикс с SoundCloud.
+  <a href="https://github.com/Really-Fun/Quantis/releases/latest"><img src="docs/assets/readme/download.svg" alt="Скачать"></a>
+  <a href="#установка"><img src="docs/assets/readme/install.svg" alt="Установить"></a>
+  <a href="https://github.com/Really-Fun/Quantis/issues/new?template=bug_report.md"><img src="docs/assets/readme/report.svg" alt="Сообщить о проблеме"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Really-Fun/Quantis/releases/latest"><strong>Скачать</strong></a>
-  · <a href="#установка">Установка</a>
-  · <a href="https://github.com/Really-Fun/Quantis/issues/new/choose">Сообщить об ошибке</a>
+  <a href="https://www.python.org/"><img src="docs/assets/readme/python.svg" alt="Python 3.13–3.14"></a>
+  <a href="https://doc.qt.io/qtforpython-6/"><img src="docs/assets/readme/pyside.svg" alt="PySide6 6.11.1+"></a>
+  <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="Лицензия GPL-3.0-only"></a>
 </p>
 
 ![Один трек в четырёх темах Quantis. Слева направо — Тёмно-жёлтая, Светлая, Glass и Aurora.](docs/assets/readme/themes.png)
 
-## Установка
+<p align="center">
+  Собери в одном плейлисте оригинал из Яндекс Музыки, лайв с YouTube и ремикс с SoundCloud.
+</p>
+
+## <img src="docs/assets/readme/a1.svg" alt="" align="middle">Установка
 
 Открой [последний релиз](https://github.com/Really-Fun/Quantis/releases/latest) и выбери файл в разделе **Assets**.
 
@@ -23,7 +28,7 @@
 - **Linux x86-64.** Распакуй `…-linux-x86_64.tar.gz` и запусти `./Quantis/Quantis` из каталога распаковки.
 - **Android 9+ на ARM64.** Открой `…-arm64-v8a.apk` на телефоне. Если потребуется, разреши установку из этого источника. [Мобильная версия](mobile/README.md) пока в бета-тестировании.
 
-## С чего начать
+## <img src="docs/assets/readme/a2.svg" alt="" align="middle">С чего начать
 
 Введи в поиске название трека или вставь ссылку. YouTube работает без входа.
 Чтобы собрать свой плейлист на компьютере, открой меню трека и выбери **«Добавить в плейлист…»**.
@@ -75,7 +80,7 @@
 
 </details>
 
-## Разработка
+## <img src="docs/assets/readme/b1.svg" alt="" align="middle">Разработка
 
 [Архитектура](docs/architecture.md) · [Интерфейс и события](docs/ui-map.md) · [Своя тема](docs/themes.md) · [Сборка](docs/build.md) · [Как помочь](.github/CONTRIBUTING.md)
 
@@ -139,10 +144,10 @@ class HelloPlugin(BasePlugin):
 
 </details>
 
----
+<p align="center">
+  <a href="https://pay.cloudtips.ru/p/c8c0b13b"><img src="docs/assets/readme/support.svg" alt="Поддержать Quantis на CloudTips" width="100%"></a>
+</p>
 
 <p align="center">
-  <a href="https://pay.cloudtips.ru/p/c8c0b13b">Поддержать проект на CloudTips</a>
-  · <a href="LICENSE">GPL-3.0-only</a>
-  · © <a href="https://github.com/Really-Fun">Really-Fun</a>
+  <sub>© <a href="https://github.com/Really-Fun">Really-Fun</a> · <a href="LICENSE">GNU GPL v3</a></sub>
 </p>

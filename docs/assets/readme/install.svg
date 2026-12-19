@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="151" height="54" viewBox="0 -3 151 54">
+  <title>Установить</title>
+  <rect x="1" y="3" width="149" height="44" rx="9" fill="#a5a197"/>
+  <rect x="1" y="1" width="149" height="43" rx="9" fill="#efece2" stroke="#c5c1b6"/>
+  <g transform="translate(-5 0)" fill="none" stroke="#161411" stroke-width="1.8" stroke-linejoin="round">
+    <path d="m31 12 9 5v10l-9 5-9-5V17zM22 17l9 5 9-5m-9 5v10m-4.5-17.5 9 5"/>
+  </g>
+  <text x="45" y="28" fill="#161411" font-family="Arial, sans-serif" font-weight="700" font-size="16" textLength="92" lengthAdjust="spacingAndGlyphs">Установить</text>
+</svg>

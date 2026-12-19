@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="130" height="54" viewBox="0 -3 130 54">
+  <title>Скачать</title>
+  <rect x="1" y="3" width="128" height="44" rx="9" fill="#aa3617"/>
+  <rect x="1" y="1" width="128" height="43" rx="9" fill="#ff5729" stroke="#e94a1e"/>
+  <g transform="translate(-4 0)" fill="none" stroke="#161411" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 13v13m-5-5 5 5 5-5M23 26v4a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-4"/>
+  </g>
+  <text x="48" y="28" fill="#161411" font-family="Arial, sans-serif" font-weight="700" font-size="16" textLength="64" lengthAdjust="spacingAndGlyphs">Скачать</text>
+</svg>
