@@ -1,164 +1,117 @@
-<p align="center">
-  <img src="docs/assets/readme/hero.svg" alt="Quantis" width="100%">
-</p>
-
-<h2 align="center"><strong>Слушай музыку с разных платформ в одном приложении</strong></h2>
+<h1 align="center">
+  <img src="docs/assets/readme/vinyl.webp" alt="Quantis" width="100%">
+</h1>
 
 <p align="center">
-  Десктопный плеер для Яндекс.Музыки, YouTube и SoundCloud:<br>
-  один поиск, одна библиотека, офлайн и видео-обои, которые играют вместе с треком.
-</p>
-
-<p align="center">
-  <a href="https://github.com/Really-Fun/Quantis/releases/latest"><img src="https://img.shields.io/github/v/release/Really-Fun/Quantis?style=flat-square&labelColor=0d1117&color=ec4899&label=release" alt="Release"></a>
-  <a href="https://github.com/Really-Fun/Quantis/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Really-Fun/Quantis/ci.yml?branch=main&style=flat-square&labelColor=0d1117&label=CI" alt="CI"></a>
-  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.13%20%7C%203.14-22d3ee?style=flat-square&logo=python&logoColor=white&labelColor=0d1117" alt="Python"></a>
-  <img src="https://img.shields.io/badge/Qt-PySide6-22d3ee?style=flat-square&logo=qt&logoColor=white&labelColor=0d1117" alt="PySide6">
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-22d3ee?style=flat-square&labelColor=0d1117" alt="Platform">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Really-Fun/Quantis?style=flat-square&labelColor=0d1117&color=ec4899" alt="License"></a>
+  <strong>Quantis — плеер с открытым кодом</strong><br>
+  Собери в одном плейлисте оригинал из Яндекс Музыки, лайв с YouTube и ремикс с SoundCloud.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Really-Fun/Quantis/releases/latest"><img src="https://img.shields.io/badge/⬇_Скачать-для_Windows-22d3ee?style=for-the-badge&labelColor=0d1117" alt="Скачать"></a>
-  <a href="#поддержать-проект"><img src="https://img.shields.io/badge/♥_Поддержать-CloudTips-ec4899?style=for-the-badge&labelColor=0d1117" alt="Поддержать"></a>
+  <a href="https://github.com/Really-Fun/Quantis/releases/latest"><strong>Скачать</strong></a>
+  · <a href="#установка">Установка</a>
+  · <a href="https://github.com/Really-Fun/Quantis/issues/new/choose">Сообщить об ошибке</a>
 </p>
 
-<p align="center">
-  <a href="#возможности">Возможности</a> ·
-  <a href="#темы">Темы</a> ·
-  <a href="#установка">Установка</a> ·
-  <a href="#плагины">Плагины</a> ·
-  <a href="#разработка">Разработка</a> ·
-  <a href="#дорожная-карта">Дорожная карта</a>
-</p>
-
-<p align="center">
-  <img src="docs/assets/readme/showcase.svg" alt="Скриншоты Quantis: главная, поиск, плейлист и статистика" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/assets/readme/stats.svg" alt="3 музыкальных сервиса, 6 тем оформления, автотесты, 0 рекламы и трекинга" width="100%">
-</p>
-
-## Возможности
-
-<p align="center">
-  <img src="docs/assets/readme/features.svg" alt="Один поиск по Яндекс.Музыке, YouTube и SoundCloud; Моя волна и радио по треку; живые видео-обои в такт треку; офлайн; шесть тем с акцентом из обложки; статистика; горячие и медиа-клавиши (SMTC, MPRIS); плагины" width="100%">
-</p>
-
-А ещё: полноэкранный режим «Сейчас играет», любимые и свои плейлисты,
-экономный режим, пока окно в фоне (например, во время игры),
-и уведомление о новой версии.
-
-## Темы
-
-<p align="center">
-  <img src="docs/assets/readme/themes.svg" alt="Темы: Aurora, Glass, Классическая, Редакционная, Светлая, Тёмно-жёлтая" width="100%">
-</p>
-
-<details>
-<summary>Чем отличаются темы</summary>
-
-<br>
-
-Переключаются в **Настройки → Тема**.
-
-| Тема | Характер |
-|------|----------|
-| **Aurora** | Cyan + magenta со свечением, тема по умолчанию |
-| **Glass** | Стекло поверх обоев, фон включается автоматически |
-| **Прозрачная** | Интерфейс почти без подложек: фон виден сквозь панели |
-| **Редакционная** | Georgia + моноширинный шрифт, акцент на панели «Сейчас играет» |
-| **Классическая** | Спокойный тёмный steel-blue |
-| **Светлая** | Приглушённый светлый режим |
-| **Тёмно-жёлтая** | Тёплый янтарный акцент |
-| **Полночь** | Глубокий синий, холодный ледяной акцент |
-
-Своя тема — один файл в `src/quantis/ui/themes/`, см. [docs/themes.md](docs/themes.md).
-
-</details>
-
-<img src="docs/assets/readme/divider.svg" alt="" width="100%">
+![Один трек в четырёх темах Quantis. Слева направо — Тёмно-жёлтая, Светлая, Glass и Aurora.](docs/assets/readme/themes.png)
 
 ## Установка
 
-### Готовая сборка (Windows, Linux)
+Открой [последний релиз](https://github.com/Really-Fun/Quantis/releases/latest) и выбери файл в разделе **Assets**.
 
-Скачай со страницы [**Releases**](https://github.com/Really-Fun/Quantis/releases/latest):
-установщик `Quantis-<версия>-setup.exe` или portable-архив для Windows,
-`Quantis-<версия>-linux-x86_64.tar.gz` для Linux (распаковать и запустить `Quantis/Quantis`).
-Как собрать самому, в том числе вариант на libVLC, описано в [docs/build.md](docs/build.md).
+- **Windows x64.** Запусти установщик `Quantis-…-setup.exe`. Для запуска без установки распакуй `…-win64-portable.zip` и открой `Quantis.exe`. Если возникнут проблемы со звуком, попробуй сборку **Quantis-VLC**.
+- **Linux x86-64.** Распакуй `…-linux-x86_64.tar.gz` и запусти `./Quantis/Quantis` из каталога распаковки.
+- **Android 9+ на ARM64.** Открой `…-arm64-v8a.apk` на телефоне. Если потребуется, разреши установку из этого источника. [Мобильная версия](mobile/README.md) пока в бета-тестировании.
 
-### Android (бета)
+## С чего начать
 
-Там же, в [**Releases**](https://github.com/Really-Fun/Quantis/releases/latest), лежит
-`Quantis-Android-<версия>-arm64-v8a.apk`. Это отдельное мобильное приложение:
-Яндекс.Музыка, YouTube и SoundCloud, «Моя волна», офлайн, тексты песен, игра в фоне
-и кнопки в шторке. Нужен Android 9+ на 64-битном ARM (почти любой телефон
-последних лет). Скачай APK на телефон и открой его; Android попросит разрешить
-установку из этого источника. Новые версии ставятся поверх, вход и скачанное
-сохраняются. Что умеет и как собрать: [mobile/README.md](mobile/README.md).
+Введи в поиске название трека или вставь ссылку. YouTube работает без входа.
+Чтобы собрать свой плейлист на компьютере, открой меню трека и выбери **«Добавить в плейлист…»**.
 
-### Из исходников (Windows, Linux)
+- Запусти **радио по треку**, чтобы найти похожую музыку, или выбери настроение в **«Моей волне»**.
+- Если у песни есть **синхронный текст**, нажми на нужную строку, чтобы перемотать трек к ней.
+- Сохрани музыку **офлайн** перед поездкой. Треки появятся в разделе «Скачанные».
+- Загляни в **статистику**, чтобы узнать, кого ты слушал чаще всего и сколько часов играл плеер.
 
-Нужны Python **3.13 или 3.14** и [Poetry](https://python-poetry.org/docs/#installation).
+Оформление на компьютере меняется в разделе **«Настройки» → «Тема»**. Кроме четырёх вариантов на скриншоте есть «Полночь», «Прозрачная», «Классическая» и «Редакционная».
+Фоном можно сделать обложку альбома, свои обои или клип, который идёт синхронно с музыкой.
+
+<details>
+<summary><strong>Как подключить Яндекс Музыку и YouTube Music</strong></summary>
+
+На компьютере открой **Аккаунты** (`Alt+M`). У каждого сервиса есть пошаговая инструкция.
+
+- **Яндекс Музыка.** Для полных треков и персональной «Моей волны» подключи аккаунт с Плюсом. Quantis сохранит OAuth-токен в системном хранилище паролей.
+- **YouTube Music.** Вставь заголовки запроса из браузера или содержимое файла `cookies.txt`.
+
+Не публикуй токены и cookies в отчётах об ошибках и на скриншотах.
+
+</details>
+
+<details>
+<summary><strong>Как перенести плейлист с YouTube</strong></summary>
+
+1. В разделе **Аккаунты** войди в аккаунт Quantis. Он нужен для доступа к магазину плагинов.
+2. Открой **Плагины**, перейди в **Магазин** и установи **«Импорт плейлистов»**.
+3. В боковой панели открой **Импорт**, вставь ссылку и нажми **«Импортировать»**.
+
+Плагин сохранит доступные треки в исходном порядке. Для радио YouTube он возьмёт до 100 треков из текущей подборки.
+
+</details>
+
+<details>
+<summary><strong>Горячие клавиши на компьютере</strong></summary>
+
+| Клавиши | Действие |
+| --- | --- |
+| `Пробел` | Воспроизведение или пауза |
+| `←` / `→` | Предыдущий или следующий трек |
+| `↑` / `↓` | Громче или тише |
+| `L` | Добавить в любимые или убрать оттуда |
+| `R` | Сменить режим повтора |
+| `S` | Скрыть страницы, оставив шапку и плеер |
+| `Alt+1` … `Alt+5` | Главная, поиск, библиотека, статистика, плагины |
+| `Alt+M` / `Alt+S` | Аккаунты или настройки |
+
+</details>
+
+## Разработка
+
+[Архитектура](docs/architecture.md) · [Интерфейс и события](docs/ui-map.md) · [Своя тема](docs/themes.md) · [Сборка](docs/build.md) · [Как помочь](.github/CONTRIBUTING.md)
+
+<details>
+<summary><strong>Запуск из исходников и проверки</strong></summary>
+
+Для Windows и Linux нужны Python 3.13 или 3.14 и [Poetry](https://python-poetry.org/docs/#installation).
+Инструкции для Android есть в [мобильном проекте](mobile/README.md).
 
 ```bash
 git clone https://github.com/Really-Fun/Quantis.git
 cd Quantis
-poetry install
+poetry install --with dev
 poetry run quantis
 ```
 
-### Аккаунты
+Для локальной проверки запусти те же команды, что и в [CI](.github/workflows/ci.yml). Они пропускают сетевые тесты.
 
-YouTube работает сразу, без входа. Остальное подключается во вкладке **Member**:
-
-- **Яндекс.Музыка**: OAuth-токен. Хранится в системном keyring, там же виден статус Плюса.
-- **YouTube Music**: cookies в файле `credentials/youtube_cookies.txt` в [каталоге данных](docs/build.md#каталоги-данных).
-
-<details>
-<summary>Прописать токен Яндекса вручную</summary>
-
-```python
-import keyring
-
-keyring.set_password("YANDEX_TOKEN_NEON_APP", "NEON_APP", "<ваш_oauth_токен>")
+```bash
+poetry run pytest -m "not network" -q
+poetry run ruff check src tests packaging
+poetry run black --check src tests packaging
+poetry run mypy
 ```
 
+Для отладки без системных медиаклавиш задай переменную окружения `QUANTIS_ENABLE_ADAPTER=0`.
+
 </details>
 
 <details>
-<summary><b>Горячие клавиши</b></summary>
+<summary><strong>Пример плагина</strong></summary>
 
-<br>
+Плагин для настольной версии — ZIP-архив с `manifest.json` и `plugin.py`. Его можно установить через **Плагины** кнопкой **«Импорт из архива»**.
+Плагин может добавить свою страницу или подписаться на [события плеера](docs/ui-map.md).
 
-| Клавиша | Действие |
-|---------|----------|
-| <kbd>Пробел</kbd> | Play / Pause |
-| <kbd>←</kbd> / <kbd>→</kbd> | Предыдущий / следующий трек |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | Громче / тише |
-| <kbd>L</kbd> | В любимые / убрать |
-| <kbd>R</kbd> | Режим повтора |
-| <kbd>S</kbd> | Скрыть страницы, оставить шапку и плеер |
-| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>5</kbd> | Главная, Поиск, Библиотека, Статистика, Менеджер плагинов |
-| <kbd>Alt</kbd>+<kbd>M</kbd> | Member |
-| <kbd>Alt</kbd>+<kbd>S</kbd> | Настройки |
-
-</details>
-
-## Плагины
-
-Плагин — это `.zip` с `manifest.json` и `plugin.py`. Ставится в **Менеджере
-плагинов** (левая панель → «Плагины»): из **Магазина** на сайте Quantis — нужен
-вход в аккаунт Quantis в «Аккаунтах», обновления приходят туда же, — или из
-файла. Плагин подписывается на события плеера и может добавить в интерфейс
-свою страницу; её пункт появляется в разделе «Плагины» левой панели.
-
-Чтобы перенести плейлист с YouTube, установите «Импорт плейлистов» из магазина.
-Откройте «Плагины» → «Импорт», вставьте ссылку на плейлист и нажмите
-«Импортировать». Quantis сохранит доступные треки в исходном порядке.
-Для радио YouTube сохранится подборка длиной до 100 треков.
+Этот пример выводит исполнителя и название при смене трека.
 
 ```python
 from quantis.models.track import Track
@@ -175,58 +128,21 @@ class HelloPlugin(BasePlugin):
         print(f"▶ {track.author} — {track.title}")
 ```
 
-Какие события есть и как устроен интерфейс, описано в [docs/ui-map.md](docs/ui-map.md).
+</details>
 
-## Разработка
+<details>
+<summary><strong>Планы развития</strong></summary>
 
-```bash
-poetry install --with dev
+- Воспроизведение музыки из локальных папок, включая FLAC.
+- Поддержка Spotify и VK.
+- Новые плагины для визуализации музыки и голосовых объявлений между треками.
 
-poetry run pytest tests/ -q          # тесты; сетевые помечены @pytest.mark.network
-poetry run ruff check src tests      # линтер
-poetry run black --check src tests   # форматирование
-poetry run mypy                      # типы
-```
+</details>
 
-Те же проверки гоняет CI на каждый pull request. При отладке системный
-медиа-адаптер можно отключить: `QUANTIS_ENABLE_ADAPTER=0`.
-
-| Документ | О чём |
-|----------|-------|
-| [docs/architecture.md](docs/architecture.md) | Слои, поток воспроизведения, структура каталогов |
-| [docs/ui-map.md](docs/ui-map.md) | Страницы интерфейса и сигналы `EventBus` |
-| [docs/build.md](docs/build.md) | Сборка exe и установщика, каталоги данных |
-| [CONTRIBUTING](.github/CONTRIBUTING.md) | Как предложить изменения и code style |
-
-## Дорожная карта
-
-- [x] Яндекс.Музыка, YouTube, SoundCloud
-- [x] Горячие клавиши и медиа-клавиши ОС
-- [x] Темы и свои обои
-- [x] Видео-обои синхронно с треком
-- [x] Плагины со своими страницами
-- [ ] Каталог плагинов: визуализатор, диктор между треками
-- [ ] Своя локальная музыка (папки, FLAC)
-- [ ] Spotify, VK
-- [x] Android-клиент (бета)
-
-<img src="docs/assets/readme/divider.svg" alt="" width="100%">
-
-## Поддержать проект
-
-Quantis бесплатный и с открытым кодом. Если он тебе пригодился, можно поддержать
-разработку через CloudTips: деньги идут на серверы, тестовые устройства и кофе.
+---
 
 <p align="center">
-  <a href="https://pay.cloudtips.ru/p/c8c0b13b"><img src="docs/assets/qr.jpg" alt="QR-код CloudTips" width="160"></a>
-  <br>
-  <a href="https://pay.cloudtips.ru/p/c8c0b13b"><img src="https://img.shields.io/badge/♥_Поддержать-CloudTips-ec4899?style=for-the-badge&labelColor=0d1117" alt="Поддержать через CloudTips"></a>
-</p>
-
-## Лицензия
-
-[GNU GPL v3](LICENSE) · © [Really-Fun](https://github.com/Really-Fun)
-
-<p align="center">
-  <sub>Нравится Quantis? Поставь ⭐, это правда помогает проекту.</sub>
+  <a href="https://pay.cloudtips.ru/p/c8c0b13b">Поддержать проект на CloudTips</a>
+  · <a href="LICENSE">GPL-3.0-only</a>
+  · © <a href="https://github.com/Really-Fun">Really-Fun</a>
 </p>
